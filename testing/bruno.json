@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Stopra Geo Services & API",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}
