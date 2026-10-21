@@ -1,0 +1,11 @@
+meta {
+  name: OSRM Multi-Stop Trip Optimization (Fixed Start)
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{osrmUrl}}/trip/v1/driving/106.7681,10.7580;106.6990,10.7798;106.7042,10.7731;106.6897,10.7764;106.7218,10.7950?source=first&destination=last&roundtrip=false&geometries=geojson
+  body: none
+  auth: none
+}
