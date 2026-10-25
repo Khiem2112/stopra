@@ -1,0 +1,42 @@
+meta {
+  name: Plan Multi-Stop Trip From Explicit Stops
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{backendUrl}}/trips/plan
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "stops": [
+      {
+        "id": "start-ben-thanh",
+        "label": "Chợ Bến Thành",
+        "lat": 10.7725,
+        "lng": 106.698,
+        "is_start": true
+      },
+      {
+        "id": "stop-nguyen-hue",
+        "label": "120 Nguyễn Huệ",
+        "lat": 10.7745,
+        "lng": 106.7035
+      },
+      {
+        "id": "end-landmark-81",
+        "label": "Landmark 81",
+        "lat": 10.795,
+        "lng": 106.7218,
+        "is_end": true
+      }
+    ]
+  }
+}
