@@ -1,0 +1,10 @@
+{
+  "name": "Stopra - Ho Chi Minh City Multi-Stop Route Planner",
+  "short_name": "Stopra",
+  "description": "Mobile-first AI-assisted multi-stop route planner for Ho Chi Minh City.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "orientation": "portrait-primary"
+}
