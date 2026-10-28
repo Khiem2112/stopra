@@ -1,0 +1,599 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ApiClientError,
+  fetchBackendHealth,
+  planTripFromPrompt,
+  planTripFromStops,
+} from '../services/api';
+import type {
+  CoordinateInput,
+  ExplicitStopInput,
+  HealthStatus,
+  MapPickTarget,
+  PlaceCandidate,
+  StopMarkerItem,
+  TripPlanResponse,
+  UnresolvedStopInfo,
+} from '../types/trip';
+
+export type TripUiStatus = 'idle' | 'loading' | 'planned' | 'needs_disambiguation' | 'error';
+
+export type LoadingStage = 'none' | 'silent' | 'parsing' | 'optimizing';
+
+export type TripErrorState = {
+  code: string | null;
+  message: string;
+};
+
+type LastSubmission =
+  | { kind: 'prompt'; prompt: string; currentLocation?: CoordinateInput }
+  | { kind: 'stops'; stops: ExplicitStopInput[]; pinEnd: boolean; returnToStart: boolean };
+
+export type UsePlanTripResult = {
+  promptText: string;
+  setPromptText: (value: string) => void;
+  uiStatus: TripUiStatus;
+  loadingStage: LoadingStage;
+  tripResponse: TripPlanResponse | null;
+  draftStops: ExplicitStopInput[];
+  resolvedStopSelections: Record<string, ExplicitStopInput>;
+  errorState: TripErrorState | null;
+  healthStatus: HealthStatus | null;
+  mapPickTarget: MapPickTarget | null;
+  focusedStopId: string | null;
+  isManualPanelOpen: boolean;
+  setIsManualPanelOpen: (open: boolean) => void;
+  setFocusedStopId: (stopId: string | null) => void;
+  setMapPickTarget: (target: MapPickTarget | null) => void;
+  mapMarkers: StopMarkerItem[];
+  submitPrompt: (overridePrompt?: string, currentLocation?: CoordinateInput | null) => Promise<void>;
+  cancelPlanRequest: () => void;
+  submitDraftStops: (stopsOverride?: ExplicitStopInput[]) => Promise<void>;
+  addDraftStopFromCandidate: (candidate: PlaceCandidate, asStart?: boolean) => void;
+  addDraftStopFromGps: (coords: CoordinateInput, asStart?: boolean) => void;
+  addDraftStopFromMap: (lat: number, lng: number, asStart?: boolean) => void;
+  removeDraftStop: (stopId: string) => void;
+  setDraftStopRole: (stopId: string, role: 'start' | 'end' | 'middle') => void;
+  resolveUnresolvedWithCandidate: (
+    unresolved: UnresolvedStopInfo,
+    candidate: PlaceCandidate,
+  ) => Promise<void>;
+  resolveUnresolvedWithCoords: (
+    unresolved: UnresolvedStopInfo,
+    lat: number,
+    lng: number,
+    label: string,
+    source: string,
+  ) => Promise<void>;
+  retryLastRequest: () => Promise<void>;
+  clearTrip: () => void;
+};
+
+function createClientStopId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+}
+
+function toExplicitFromPlanned(response: TripPlanResponse): ExplicitStopInput[] {
+  return response.stops.map((stop) => ({
+    id: stop.id,
+    label: stop.label,
+    lat: stop.lat,
+    lng: stop.lng,
+    is_start: stop.is_start,
+    is_end: stop.is_end,
+    source: stop.source ?? undefined,
+    address: stop.address ?? undefined,
+    confidence: stop.confidence ?? undefined,
+  }));
+}
+
+export function usePlanTrip(): UsePlanTripResult {
+  const [promptText, setPromptText] = useState('');
+  const [uiStatus, setUiStatus] = useState<TripUiStatus>('idle');
+  const [loadingStage, setLoadingStage] = useState<LoadingStage>('none');
+  const [tripResponse, setTripResponse] = useState<TripPlanResponse | null>(null);
+  const [draftStops, setDraftStops] = useState<ExplicitStopInput[]>([]);
+  const [resolvedStopSelections, setResolvedStopSelections] = useState<
+    Record<string, ExplicitStopInput>
+  >({});
+  const [errorState, setErrorState] = useState<TripErrorState | null>(null);
+  const [healthStatus, setHealthStatus] = useState<HealthStatus | null>(null);
+  const [mapPickTarget, setMapPickTarget] = useState<MapPickTarget | null>(null);
+  const [focusedStopId, setFocusedStopId] = useState<string | null>(null);
+  const [isManualPanelOpen, setIsManualPanelOpen] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const lastSubmissionRef = useRef<LastSubmission | null>(null);
+  const stageTimersRef = useRef<number[]>([]);
+
+  const clearStageTimers = useCallback((): void => {
+    for (const timerId of stageTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    stageTimersRef.current = [];
+  }, []);
+
+  const startLoadingStages = useCallback((): void => {
+    clearStageTimers();
+    setLoadingStage('silent');
+    const shortTimer = window.setTimeout(() => {
+      setLoadingStage('parsing');
+    }, 150);
+    const longTimer = window.setTimeout(() => {
+      setLoadingStage('optimizing');
+    }, 1000);
+    stageTimersRef.current = [shortTimer, longTimer];
+  }, [clearStageTimers]);
+
+  const cancelPlanRequest = useCallback((): void => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    clearStageTimers();
+    setLoadingStage('none');
+    setUiStatus((status) => status === 'loading' ? tripResponse?.status ?? 'idle' : status);
+  }, [clearStageTimers, tripResponse]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchBackendHealth(controller.signal)
+      .then((status) => {
+        setHealthStatus(status);
+      })
+      .catch(() => {
+        // Health probe is passive; trip planning handles errors explicitly.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearStageTimers();
+      abortControllerRef.current?.abort();
+    };
+  }, [clearStageTimers]);
+
+  const executePlanRequest = useCallback(
+    async (submission: LastSubmission): Promise<void> => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      lastSubmissionRef.current = submission;
+
+      setUiStatus('loading');
+      setErrorState(null);
+      setMapPickTarget(null);
+      startLoadingStages();
+
+      try {
+        const response =
+          submission.kind === 'prompt'
+            ? await planTripFromPrompt(
+                {
+                  prompt: submission.prompt,
+                  ...(submission.currentLocation
+                    ? { current_location: submission.currentLocation }
+                    : {}),
+                },
+                controller.signal,
+              )
+            : await planTripFromStops(
+                {
+                  stops: submission.stops,
+                  pin_end: submission.pinEnd,
+                  return_to_start: submission.returnToStart,
+                },
+                controller.signal,
+              );
+
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        clearStageTimers();
+        setLoadingStage('none');
+        setTripResponse(response);
+
+        if (response.status === 'planned') {
+          setUiStatus('planned');
+          setResolvedStopSelections({});
+          setDraftStops(toExplicitFromPlanned(response));
+          setFocusedStopId(response.stops[0]?.id ?? null);
+        } else {
+          setUiStatus('needs_disambiguation');
+          setResolvedStopSelections({});
+          setFocusedStopId(response.resolved_stops[0]?.id ?? null);
+        }
+      } catch (err: unknown) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        clearStageTimers();
+        setLoadingStage('none');
+        setUiStatus('error');
+        if (err instanceof ApiClientError) {
+          setErrorState({ code: err.code, message: err.message });
+        } else {
+          setErrorState({
+            code: null,
+            message: 'Không thể lập lộ trình lúc này. Vui lòng thử lại.',
+          });
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
+    },
+    [clearStageTimers, startLoadingStages],
+  );
+
+  const submitPrompt = useCallback(
+    async (overridePrompt?: string, currentLocation?: CoordinateInput | null): Promise<void> => {
+      const targetPrompt = (overridePrompt ?? promptText).trim();
+      if (overridePrompt !== undefined) {
+        setPromptText(overridePrompt);
+      }
+      if (!targetPrompt) {
+        setUiStatus('error');
+        setErrorState({
+          code: 'LLM_EMPTY_PROMPT',
+          message: 'Vui lòng nhập hành trình hoặc chọn một ví dụ để bắt đầu.',
+        });
+        return;
+      }
+      setIsManualPanelOpen(false);
+      await executePlanRequest({
+        kind: 'prompt',
+        prompt: targetPrompt,
+        currentLocation: currentLocation ?? undefined,
+      });
+    },
+    [executePlanRequest, promptText],
+  );
+
+  const submitDraftStops = useCallback(
+    async (stopsOverride?: ExplicitStopInput[]): Promise<void> => {
+      const targetStops = stopsOverride ?? draftStops;
+      if (targetStops.length < 2 || targetStops.length > 15) {
+        setUiStatus('error');
+        setErrorState({
+          code: 'INVALID_TRIP_STOPS',
+          message: 'Cần ít nhất 2 điểm dừng và tối đa 15 điểm dừng để tối ưu lộ trình.',
+        });
+        return;
+      }
+
+      const normalizedStops = targetStops.map((stop, index) => ({
+        ...stop,
+        id: stop.id ?? createClientStopId('stop'),
+        is_start: stop.is_start ?? index === 0,
+      }));
+      const hasExplicitStart = normalizedStops.some((stop) => stop.is_start);
+      const stopsWithStart = hasExplicitStart
+        ? normalizedStops
+        : normalizedStops.map((stop, index) => ({
+            ...stop,
+            is_start: index === 0,
+          }));
+      const hasPinnedEnd = stopsWithStart.some((stop) => Boolean(stop.is_end));
+
+      await executePlanRequest({
+        kind: 'stops',
+        stops: stopsWithStart,
+        pinEnd: hasPinnedEnd,
+        returnToStart: false,
+      });
+    },
+    [draftStops, executePlanRequest],
+  );
+
+  const appendDraftStop = useCallback((nextStop: ExplicitStopInput, asStart = false): void => {
+    setDraftStops((prev) => {
+      const clearedStart = asStart
+        ? prev.map((item) => ({ ...item, is_start: false }))
+        : prev;
+      const stopWithRole: ExplicitStopInput = {
+        ...nextStop,
+        is_start: asStart || clearedStart.length === 0,
+      };
+      return asStart ? [stopWithRole, ...clearedStart] : [...clearedStart, stopWithRole];
+    });
+    setFocusedStopId(nextStop.id ?? null);
+    setErrorState(null);
+  }, []);
+
+  const addDraftStopFromCandidate = useCallback(
+    (candidate: PlaceCandidate, asStart = false): void => {
+      appendDraftStop(
+        {
+          id: createClientStopId('poi'),
+          label: candidate.name,
+          lat: candidate.lat,
+          lng: candidate.lng,
+          source: candidate.source,
+          address: candidate.address ?? undefined,
+          confidence: candidate.confidence,
+        },
+        asStart,
+      );
+    },
+    [appendDraftStop],
+  );
+
+  const addDraftStopFromGps = useCallback(
+    (coords: CoordinateInput, asStart = true): void => {
+      appendDraftStop(
+        {
+          id: createClientStopId('gps'),
+          label: coords.label ?? 'Vị trí hiện tại (GPS)',
+          lat: coords.lat,
+          lng: coords.lng,
+          source: 'gps',
+          confidence: 1,
+        },
+        asStart,
+      );
+    },
+    [appendDraftStop],
+  );
+
+  const addDraftStopFromMap = useCallback(
+    (lat: number, lng: number, asStart = false): void => {
+      const roundedLabel = `Điểm trên bản đồ (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+      appendDraftStop(
+        {
+          id: createClientStopId('pin'),
+          label: roundedLabel,
+          lat,
+          lng,
+          source: 'map_pin',
+          confidence: 1,
+        },
+        asStart,
+      );
+    },
+    [appendDraftStop],
+  );
+
+  const removeDraftStop = useCallback((stopId: string): void => {
+    setDraftStops((prev) => {
+      const filtered = prev.filter((item) => item.id !== stopId);
+      if (filtered.length > 0 && !filtered.some((item) => item.is_start)) {
+        return filtered.map((item, idx) => ({
+          ...item,
+          is_start: idx === 0,
+        }));
+      }
+      return filtered;
+    });
+  }, []);
+
+  const setDraftStopRole = useCallback(
+    (stopId: string, role: 'start' | 'end' | 'middle'): void => {
+      setDraftStops((prev) =>
+        prev.map((item) => {
+          if (item.id === stopId) {
+            return {
+              ...item,
+              is_start: role === 'start',
+              is_end: role === 'end',
+            };
+          }
+          if (role === 'start' && item.is_start) {
+            return { ...item, is_start: false };
+          }
+          if (role === 'end' && item.is_end) {
+            return { ...item, is_end: false };
+          }
+          return item;
+        }),
+      );
+    },
+    [],
+  );
+
+  const applyResolvedSelection = useCallback(
+    async (unresolved: UnresolvedStopInfo, replacement: ExplicitStopInput): Promise<void> => {
+      if (!tripResponse) {
+        return;
+      }
+
+      const nextSelections: Record<string, ExplicitStopInput> = {
+        ...resolvedStopSelections,
+        [unresolved.stop_id]: replacement,
+      };
+      setResolvedStopSelections(nextSelections);
+
+      const allResolved = tripResponse.unresolved_stops.every(
+        (item) => nextSelections[item.stop_id] !== undefined,
+      );
+      if (!allResolved) {
+        return;
+      }
+
+      const combinedStops: ExplicitStopInput[] = [
+        ...tripResponse.resolved_stops.map((draft) => ({
+          id: draft.id,
+          label: draft.label,
+          lat: draft.lat,
+          lng: draft.lng,
+          is_start: draft.is_start,
+          is_end: draft.is_end,
+          source: draft.source ?? undefined,
+          address: draft.address ?? undefined,
+          confidence: draft.confidence ?? undefined,
+        })),
+        ...tripResponse.unresolved_stops.map((item) => nextSelections[item.stop_id]),
+      ];
+
+      const hasPinnedEnd = combinedStops.some((stop) => Boolean(stop.is_end));
+      await executePlanRequest({
+        kind: 'stops',
+        stops: combinedStops,
+        pinEnd: hasPinnedEnd,
+        returnToStart: false,
+      });
+    },
+    [executePlanRequest, resolvedStopSelections, tripResponse],
+  );
+
+  const resolveUnresolvedWithCandidate = useCallback(
+    async (unresolved: UnresolvedStopInfo, candidate: PlaceCandidate): Promise<void> => {
+      await applyResolvedSelection(unresolved, {
+        id: unresolved.stop_id,
+        label: candidate.name,
+        lat: candidate.lat,
+        lng: candidate.lng,
+        is_start: unresolved.is_start,
+        is_end: unresolved.is_end,
+        source: candidate.source,
+        address: candidate.address ?? undefined,
+        confidence: candidate.confidence,
+      });
+    },
+    [applyResolvedSelection],
+  );
+
+  const resolveUnresolvedWithCoords = useCallback(
+    async (
+      unresolved: UnresolvedStopInfo,
+      lat: number,
+      lng: number,
+      label: string,
+      source: string,
+    ): Promise<void> => {
+      await applyResolvedSelection(unresolved, {
+        id: unresolved.stop_id,
+        label,
+        lat,
+        lng,
+        is_start: unresolved.is_start,
+        is_end: unresolved.is_end,
+        source,
+        confidence: 1,
+      });
+    },
+    [applyResolvedSelection],
+  );
+
+  const retryLastRequest = useCallback(async (): Promise<void> => {
+    if (lastSubmissionRef.current) {
+      await executePlanRequest(lastSubmissionRef.current);
+      return;
+    }
+    await submitPrompt();
+  }, [executePlanRequest, submitPrompt]);
+
+  const clearTrip = useCallback((): void => {
+    abortControllerRef.current?.abort();
+    clearStageTimers();
+    setLoadingStage('none');
+    setTripResponse(null);
+    setDraftStops([]);
+    setResolvedStopSelections({});
+    setErrorState(null);
+    setMapPickTarget(null);
+    setFocusedStopId(null);
+    setUiStatus('idle');
+  }, [clearStageTimers]);
+
+  const mapMarkers = useMemo<StopMarkerItem[]>(() => {
+    if (tripResponse?.status === 'planned' && tripResponse.stops.length > 0 && !isManualPanelOpen) {
+      return tripResponse.stops.map((stop) => ({
+        id: stop.id,
+        label: stop.label,
+        lat: stop.lat,
+        lng: stop.lng,
+        orderIndex: stop.order_index,
+        isStart: stop.is_start,
+        isEnd: stop.is_end,
+      }));
+    }
+
+    if (tripResponse?.status === 'needs_disambiguation') {
+      const items: StopMarkerItem[] = tripResponse.resolved_stops.map((draft, index) => ({
+        id: draft.id,
+        label: draft.label,
+        lat: draft.lat,
+        lng: draft.lng,
+        orderIndex: index + 1,
+        isStart: draft.is_start,
+        isEnd: draft.is_end,
+        isResolvedDraft: true,
+      }));
+
+      for (const selected of Object.values(resolvedStopSelections)) {
+        if (
+          typeof selected.lat === 'number' &&
+          typeof selected.lng === 'number' &&
+          selected.id &&
+          selected.label
+        ) {
+          items.push({
+            id: selected.id,
+            label: selected.label,
+            lat: selected.lat,
+            lng: selected.lng,
+            orderIndex: items.length + 1,
+            isStart: Boolean(selected.is_start),
+            isEnd: Boolean(selected.is_end),
+            isResolvedDraft: true,
+          });
+        }
+      }
+      return items;
+    }
+
+    return draftStops
+      .filter(
+        (stop): stop is ExplicitStopInput & { lat: number; lng: number } =>
+          typeof stop.lat === 'number' && typeof stop.lng === 'number',
+      )
+      .map((stop, index) => ({
+        id: stop.id ?? `draft-${index}`,
+        label: stop.label ?? `Điểm ${index + 1}`,
+        lat: stop.lat,
+        lng: stop.lng,
+        orderIndex: index + 1,
+        isStart: Boolean(stop.is_start),
+        isEnd: Boolean(stop.is_end),
+        isResolvedDraft: true,
+      }));
+  }, [draftStops, isManualPanelOpen, resolvedStopSelections, tripResponse]);
+
+  return {
+    promptText,
+    setPromptText,
+    uiStatus,
+    loadingStage,
+    tripResponse,
+    draftStops,
+    resolvedStopSelections,
+    errorState,
+    healthStatus,
+    mapPickTarget,
+    focusedStopId,
+    isManualPanelOpen,
+    setIsManualPanelOpen,
+    setFocusedStopId,
+    setMapPickTarget,
+    mapMarkers,
+    submitPrompt,
+    cancelPlanRequest,
+    submitDraftStops,
+    addDraftStopFromCandidate,
+    addDraftStopFromGps,
+    addDraftStopFromMap,
+    removeDraftStop,
+    setDraftStopRole,
+    resolveUnresolvedWithCandidate,
+    resolveUnresolvedWithCoords,
+    retryLastRequest,
+    clearTrip,
+  };
+}
