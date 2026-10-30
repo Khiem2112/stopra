@@ -1,0 +1,16 @@
+meta {
+  name: OSM Nominatim Reference Lookup (HCMC)
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{nominatimUrl}}/search?format=jsonv2&q=79 Tạ Hiện, Cát Lái, Hồ Chí Minh&limit=3&countrycodes=vn
+  body: none
+  auth: none
+}
+
+headers {
+  Accept-Language: vi,en
+  User-Agent: Stopra-Dev-Testing/0.1
+}

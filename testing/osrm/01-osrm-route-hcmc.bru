@@ -1,0 +1,11 @@
+meta {
+  name: OSRM Direct Route (Bến Thành to Landmark 81)
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{osrmUrl}}/route/v1/driving/106.6980,10.7725;106.7218,10.7950?overview=full&geometries=geojson&steps=true
+  body: none
+  auth: none
+}

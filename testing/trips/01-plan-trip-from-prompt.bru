@@ -1,0 +1,21 @@
+meta {
+  name: Plan Multi-Stop Trip From Natural Prompt
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{backendUrl}}/trips/plan
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "prompt": "Xuất phát từ 79 Tạ Hiện Cát Lái, ghé mua cà phê gần Nhà thờ Đức Bà, giao hàng ở 120 Nguyễn Huệ và 45 Võ Văn Tần, cuối cùng về Landmark 81"
+  }
+}
