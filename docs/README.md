@@ -2,5 +2,7 @@
 
 This folder contains plain-language descriptions of the project idea and business rules:
 
-- [PROJECT_VISION.md](./PROJECT_VISION.md): Problem statement, core idea, target users, and architecture rationale.
-- [BUSINESS_LOGIC.md](./BUSINESS_LOGIC.md): Core domain concepts and business rules for Stopra.
+- [PROJECT_VISION.md](./PROJECT_VISION.md): Problem statement, core idea, target users, and why the technical architecture is designed this way.
+- [BUSINESS_LOGIC.md](./BUSINESS_LOGIC.md): Core domain concepts and business rules written so both technical and non-technical readers can understand how Stopra behaves.
+- [FEATURE_ROADMAP.md](./FEATURE_ROADMAP.md): Confirmed feature priorities, initial tourism scope, and OSM data considerations for future implementation.
+- [PLACE_DATA.md](./PLACE_DATA.md): OSM and Overture Places consolidated in PostGIS, import quality limits, expert map curation direction, and verified Google Maps reuse restrictions.
