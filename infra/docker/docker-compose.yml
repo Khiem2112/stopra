@@ -11,6 +11,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../../script/init_db.sql:/docker-entrypoint-initdb.d/01_init_db.sql:ro
+      - ../../script/migrate_tourism_and_accounts.sql:/docker-entrypoint-initdb.d/02_migrate_tourism_and_accounts.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stopra} -d ${POSTGRES_DB:-stopra}"]
       interval: 5s
