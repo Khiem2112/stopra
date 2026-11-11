@@ -1,0 +1,29 @@
+meta {
+  name: Replan detects unavailable saved POI
+  type: http
+  seq: 26
+}
+
+post {
+  url: {{backendUrl}}/history/{{savedId}}/replan
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Cookie: {{ownerA}}
+}
+
+body:json {
+  {
+    "start_at": "{{today}}T08:00:00+07:00"
+  }
+}
+
+tests {
+  test("reports unavailable POI without making replacements", () => {
+    expect(res.status).to.equal(200); expect(res.body.alternatives).to.have.length(0);
+  });
+}
+

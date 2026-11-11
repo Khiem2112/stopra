@@ -1,0 +1,20 @@
+meta {
+  name: Opening history retains the original snapshot
+  type: http
+  seq: 27
+}
+
+get {
+  url: {{backendUrl}}/history/{{savedId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{ownerA}}
+}
+
+tests {
+  test("keeps the saved visits after source suspension", () => { expect(res.status).to.equal(200); expect(res.body.snapshot.visits).to.have.length(2); });
+}
+

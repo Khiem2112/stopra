@@ -1,0 +1,24 @@
+meta {
+  name: Read test POI Two revision
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{backendUrl}}/admin/tourism/{{placeTwo}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{adminCookie}}
+}
+
+script:post-response {
+  bru.setVar("revisionTwo", res.body.revision);
+}
+
+tests {
+  test("successful request", () => expect(res.status).to.equal(200));
+}
+

@@ -1,0 +1,40 @@
+meta {
+  name: Distinct alternatives
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{backendUrl}}/tourism/plan
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "start_place_id": {{originId}},
+    "start_at": "{{today}}T08:00:00+07:00",
+    "available_minutes": 480,
+    "people": 3,
+    "budget_vnd": 1000000,
+    "interests": [
+      "lịch sử"
+    ],
+    "max_visits": 1,
+    "required_place_ids": []
+  }
+}
+
+tests {
+  test("returns distinct activity sets", () => {
+    expect(res.status).to.equal(200);
+    expect(res.body.alternatives.length).to.be.greaterThan(1);
+    const keys = res.body.alternatives.map(a => a.visits.map(v => v.place.id).sort().join(","));
+    expect(new Set(keys).size).to.equal(keys.length);
+  });
+}
+

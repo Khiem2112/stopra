@@ -1,0 +1,10 @@
+meta {
+  name: Tourism history and sharing
+}
+
+script:pre-request {
+  if (bru.getEnvVar("featureTestMode") !== "disposable") {
+    throw new Error("Run only against the disposable feature test server.");
+  }
+}
+

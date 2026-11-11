@@ -1,0 +1,20 @@
+meta {
+  name: Reject cross-owner share revocation
+  type: http
+  seq: 20
+}
+
+delete {
+  url: {{backendUrl}}/history/{{savedId}}/shares/{{shareId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{ownerB}}
+}
+
+tests {
+  test("cannot revoke another owner's token", () => expect(res.status).to.equal(404));
+}
+

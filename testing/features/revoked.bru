@@ -1,0 +1,16 @@
+meta {
+  name: Revoked link returns no snapshot
+  type: http
+  seq: 22
+}
+
+get {
+  url: {{backendUrl}}{{sharePath}}
+  body: none
+  auth: none
+}
+
+tests {
+  test("does not return data after revocation", () => expect(res.status).to.equal(404));
+}
+

@@ -1,0 +1,22 @@
+meta {
+  name: Search personal history without Vietnamese accents
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{backendUrl}}/history?q=ke%20hoach%20kiem%20thu&from_date={{today}}&to_date={{today}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{ownerA}}
+}
+
+tests {
+  test("finds the saved snapshot in local date filters", () => {
+    expect(res.status).to.equal(200); expect(res.body.items.some(item => item.id === bru.getVar("savedId"))).to.equal(true);
+  });
+}
+

@@ -1,0 +1,20 @@
+meta {
+  name: User session cannot manage tourism content
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{backendUrl}}/admin/tourism/{{placeOne}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{ownerA}}
+}
+
+tests {
+  test("requires an admin session", () => expect(res.status).to.equal(401));
+}
+
