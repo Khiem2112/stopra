@@ -1,0 +1,86 @@
+meta {
+  name: Draft verified metadata Two
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{backendUrl}}/admin/tourism/{{placeTwo}}
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Cookie: {{adminCookie}}
+}
+
+body:json {
+  {
+    "expected_revision": {{revisionTwo}},
+    "metadata": {
+      "activity": "sightseeing",
+      "interests": [
+        "lịch sử"
+      ],
+      "visit_minutes": 30,
+      "in_hcmc": true,
+      "source_url": "https://tourism.example/test-only",
+      "verified_on": "{{today}}",
+      "opening_hours": [
+        {
+          "weekday": 0,
+          "opens": 480,
+          "closes": 1200
+        },
+        {
+          "weekday": 1,
+          "opens": 480,
+          "closes": 1200
+        },
+        {
+          "weekday": 2,
+          "opens": 480,
+          "closes": 1200
+        },
+        {
+          "weekday": 3,
+          "opens": 480,
+          "closes": 1200
+        },
+        {
+          "weekday": 4,
+          "opens": 480,
+          "closes": 1200
+        },
+        {
+          "weekday": 5,
+          "opens": 480,
+          "closes": 1200
+        },
+        {
+          "weekday": 6,
+          "opens": 480,
+          "closes": 1200
+        }
+      ],
+      "price": {
+        "minimum": 100,
+        "maximum": 200,
+        "unit": "person",
+        "currency": "VND",
+        "source_url": "https://tourism.example/test-price",
+        "verified_on": "{{today}}"
+      }
+    }
+  }
+}
+
+script:post-response {
+  bru.setVar("revisionTwo", res.body.revision);
+}
+
+tests {
+  test("successful request", () => expect(res.status).to.equal(200));
+}
+

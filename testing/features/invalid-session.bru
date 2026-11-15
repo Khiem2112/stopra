@@ -1,0 +1,20 @@
+meta {
+  name: Invalid user session cannot read history
+  type: http
+  seq: 24
+}
+
+get {
+  url: {{backendUrl}}/history
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: stopra_user_session=invalid
+}
+
+tests {
+  test("requires a valid unexpired user session", () => expect(res.status).to.equal(401));
+}
+

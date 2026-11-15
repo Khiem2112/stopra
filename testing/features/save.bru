@@ -1,0 +1,37 @@
+meta {
+  name: Save the server snapshot
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{backendUrl}}/history
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Cookie: {{ownerA}}
+}
+
+body:json {
+  {
+    "name": "Kế hoạch kiểm thử",
+    "plan_id": "{{planId}}",
+    "plan_token": "{{planToken}}",
+    "alternative_id": "{{alternativeId}}"
+  }
+}
+
+script:post-response {
+  bru.setVar("savedId", res.body.id);
+}
+
+tests {
+  test("saves without credentials or ownership disclosure", () => {
+    expect(res.status).to.equal(201);
+    expect(res.body).not.to.have.property("owner_id"); expect(res.body).not.to.have.property("plan_token");
+  });
+}
+

@@ -1,0 +1,35 @@
+meta {
+  name: Register owner A
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{backendUrl}}/accounts/register
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "owner-a-{{runId}}@example.test",
+    "password": "disposable-test-password"
+  }
+}
+
+script:post-response {
+  const cookies = res.getHeader("set-cookie");
+  const values = Array.isArray(cookies) ? cookies : [cookies];
+  const cookie = values.find(value => value && value.startsWith("stopra_user_session="));
+  if (!cookie) throw new Error("Missing session cookie");
+  bru.setVar("ownerA", cookie.split(";")[0]);
+}
+
+tests {
+  test("creates a separate user session", () => expect(res.status).to.equal(201));
+}
+

@@ -1,12 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MapCanvas } from './components/MapCanvas';
 import { PromptBar } from './components/PromptBar';
 import { TripSheet } from './components/TripSheet';
+import { GpsTrackingControls } from './components/GpsTrackingControls';
 import { useGeolocation } from './hooks/useGeolocation';
 import { usePlanTrip } from './hooks/usePlanTrip';
-import type { PlaceCandidate, UnresolvedStopInfo } from './types/trip';
+import type { CoordinateInput, PlaceCandidate, UnresolvedStopInfo } from './types/trip';
 
 const ADMIN_LOGS_PATH = '/admin/logs';
+
+const DayPlannerPage = lazy(() => import('./components/DayPlannerPage').then((module) => ({ default: module.DayPlannerPage })));
+const PublicSharedPage = lazy(() => import('./components/PublicSharedPage').then((module) => ({ default: module.PublicSharedPage })));
 
 const AdminLogsPage = lazy(() =>
   import('./components/AdminLogsPage').then((module) => ({
@@ -20,13 +24,23 @@ function isAdminLogsRoute(pathname: string): boolean {
 }
 
 function StopraMapShell() {
+  const gps = useGeolocation();
+  const [gpsRecenterRequest, setGpsRecenterRequest] = useState<CoordinateInput & { nonce: number }>();
   const {
     position: gpsPosition,
     status: gpsStatus,
     error: gpsError,
     requestLocation,
     clearLocation,
-  } = useGeolocation();
+  } = gps;
+  const latestGpsPosition = useRef(gpsPosition);
+  useEffect(() => { latestGpsPosition.current = gpsPosition; }, [gpsPosition]);
+
+  const isSpeechSupported = false;
+  const speechStatus = 'idle' as const;
+  const speechError = null;
+  const useBrowserFallback = false;
+  const cancelListening = useCallback((): void => {}, []);
 
   const {
     promptText,
@@ -46,6 +60,7 @@ function StopraMapShell() {
     setMapPickTarget,
     mapMarkers,
     submitPrompt,
+    cancelPlanRequest,
     submitDraftStops,
     addDraftStopFromCandidate,
     addDraftStopFromGps,
@@ -66,11 +81,14 @@ function StopraMapShell() {
     void requestLocation();
   }, [clearLocation, gpsPosition, requestLocation]);
 
+  const handleToggleSpeech = useCallback((): void => {}, []);
+
   const handleSubmitPrompt = useCallback(
     (overridePrompt?: string): void => {
+      cancelListening();
       void submitPrompt(overridePrompt, gpsPosition);
     },
-    [gpsPosition, submitPrompt],
+    [cancelListening, gpsPosition, submitPrompt],
   );
 
   const handleToggleManualPanel = useCallback((): void => {
@@ -177,7 +195,9 @@ function StopraMapShell() {
         markers={mapMarkers}
         geometry={tripResponse?.status === 'planned' ? tripResponse.geometry : null}
         routingMode={tripResponse?.status === 'planned' ? tripResponse.routing_mode : null}
-        gpsPosition={gpsPosition}
+        gpsPosition={gps.trackedPosition ?? gpsPosition}
+        gpsUncertain={gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error'}
+        gpsRecenterRequest={gpsRecenterRequest}
         focusedStopId={focusedStopId}
         mapPickTarget={mapPickTarget}
         onMapPick={handleMapPick}
@@ -186,7 +206,8 @@ function StopraMapShell() {
       />
 
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 md:w-[432px] md:justify-start md:gap-3 md:p-4">
-        <div className="pointer-events-auto">
+        <div className="pointer-events-auto min-h-0 max-h-[45dvh] overflow-y-auto overscroll-contain md:max-h-none md:overflow-visible">
+          <a href="/day" className="mb-2 inline-flex min-h-11 items-center rounded-lg bg-surface px-4 font-semibold text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">Du lịch một ngày và lịch sử</a>
           <PromptBar
             promptText={promptText}
             onPromptChange={setPromptText}
@@ -197,16 +218,20 @@ function StopraMapShell() {
             gpsStatus={gpsStatus}
             gpsError={gpsError}
             onToggleGps={handleToggleGps}
-            isSpeechSupported={false}
-            speechStatus="idle"
-            speechError={null}
-            useBrowserFallback={false}
-            onToggleSpeech={() => {}}
+            isSpeechSupported={isSpeechSupported}
+            speechStatus={speechStatus}
+            speechError={speechError}
+            useBrowserFallback={useBrowserFallback}
+            onToggleSpeech={handleToggleSpeech}
             isManualPanelOpen={isManualPanelOpen}
             onToggleManualPanel={handleToggleManualPanel}
             healthStatus={healthStatus}
             showSamplePrompts={showSamplePrompts}
           />
+          <GpsTrackingControls gps={gps} onRecenter={() => {
+            const fix = gps.trackedPosition ?? gpsPosition;
+            if (fix) setGpsRecenterRequest({ lat: fix.lat, lng: fix.lng, nonce: Date.now() });
+          }} />
         </div>
 
         <div className="pointer-events-none md:min-h-0 md:flex-1">
@@ -228,11 +253,17 @@ function StopraMapShell() {
             onAddGpsStartStop={handleAddGpsStartStop}
             onRemoveDraftStop={removeDraftStop}
             onSetDraftStopRole={setDraftStopRole}
-            onSubmitDraftStops={() => void submitDraftStops()}
+            onSubmitDraftStops={() => {
+              cancelListening();
+              void submitDraftStops();
+            }}
             onResolveWithCandidate={handleResolveWithCandidate}
             onResolveWithGps={handleResolveWithGps}
             onRetry={() => void retryLastRequest()}
-            onClearTrip={clearTrip}
+            onClearTrip={() => {
+              cancelListening();
+              clearTrip();
+            }}
           />
         </div>
       </div>
@@ -252,6 +283,12 @@ export function App() {
       window.removeEventListener('popstate', handlePopState);
     };
   }, []);
+
+  if (pathname === '/day' || pathname === '/day/' || pathname.startsWith('/shared/')) {
+    return <Suspense fallback={<main className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-body text-muted">Đang tải lịch trình...</main>}>
+      {pathname.startsWith('/shared/') ? <PublicSharedPage token={pathname.slice('/shared/'.length)} /> : <DayPlannerPage />}
+    </Suspense>;
+  }
 
   if (isAdminLogsRoute(pathname)) {
     return (

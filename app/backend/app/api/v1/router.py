@@ -13,12 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.admin_logs import admin_router
 from app.api.v1.dependencies import get_metrics_registry, get_redis_client, get_request_id
+from app.api.v1.tourism import feature_router
 from app.clients.llm_client import LLMClient, LLMErrorCode, LLMParserError
 from app.clients.osrm_client import OSRMClient
 from app.clients.redis_client import RedisCacheClient
 from app.core.config import settings
 from app.core.database import check_database_health, get_db_session
 from app.core.metrics import MetricsRegistry
+from app.core.user_auth import optional_user, require_user
 from app.repositories.agent_log_repository import AgentLogRepository
 from app.repositories.place_repository import PlaceRepository
 from app.repositories.trip_repository import TripRepository
@@ -219,6 +221,7 @@ async def plan_trip(
     redis_client: Annotated[RedisCacheClient, Depends(get_redis_client)],
     llm_client: Annotated[LLMClient, Depends(get_llm_client)],
     metrics: Annotated[MetricsRegistry, Depends(get_metrics_registry)],
+    user: Annotated[dict | None, Depends(optional_user)],
 ) -> TripPlanResponse | JSONResponse:
     """Plan, optimize, and persist a multi-stop Ho Chi Minh City trip."""
     rate_limit_response = await _enforce_rate_limit(
@@ -247,6 +250,8 @@ async def plan_trip(
 
     try:
         result = await trip_service.plan_trip(payload, request_id=request_id)
+        if user is not None and result.trip_id is not None:
+            await TripRepository(session).assign_owner(result.trip_id, user["id"])
         return result
     except LLMParserError as exc:
         status_code = _LLM_ERROR_HTTP_STATUS.get(exc.code, exc.status_code)
@@ -274,10 +279,11 @@ async def get_trip(
     trip_id: UUID,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    user: Annotated[dict, Depends(require_user)],
 ) -> TripDetailResponse | JSONResponse:
     """Fetch a previously persisted trip by UUID."""
     request_id = get_request_id(request)
-    record = await TripRepository(session).get_by_id(trip_id)
+    record = await TripRepository(session).get_owned_trip(trip_id, user["id"])
     if record is None:
         return JSONResponse(
             status_code=404,
@@ -309,4 +315,5 @@ async def get_metrics(
 
 
 api_v1_router.include_router(admin_router)
+api_v1_router.include_router(feature_router)
 

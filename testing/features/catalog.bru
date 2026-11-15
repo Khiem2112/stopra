@@ -1,0 +1,23 @@
+meta {
+  name: Find approved canonical test POIs
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{backendUrl}}/tourism/places?q=bao%20tang%20thu%20nghiem
+  body: none
+  auth: none
+}
+
+script:post-response {
+  if (res.body.places.length < 3) throw new Error("Run the Python feature fixtures first");
+  bru.setVar("originId", res.body.places[0].id);
+  bru.setVar("placeOne", res.body.places[1].id);
+  bru.setVar("placeTwo", res.body.places[2].id);
+}
+
+tests {
+  test("successful request", () => expect(res.status).to.equal(200));
+}
+

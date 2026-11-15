@@ -1,0 +1,38 @@
+meta {
+  name: Unknown start has no fabricated route
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{backendUrl}}/tourism/plan
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "start_place_id": 2147483647,
+    "start_at": "{{today}}T08:00:00+07:00",
+    "available_minutes": 480,
+    "people": 3,
+    "budget_vnd": 1000000,
+    "interests": [
+      "lịch sử"
+    ],
+    "max_visits": 1,
+    "required_place_ids": []
+  }
+}
+
+tests {
+  test("returns actionable no-result response", () => {
+    expect(res.status).to.equal(200); expect(res.body.alternatives).to.have.length(0);
+    expect(res.body.messages.length).to.be.greaterThan(0);
+  });
+}
+

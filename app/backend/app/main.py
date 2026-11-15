@@ -141,7 +141,10 @@ def create_app() -> FastAPI:
             structlog.contextvars.clear_contextvars()
 
         response.headers["X-Request-ID"] = request_id
-        if request.url.path.startswith(("/api/v1/trips", "/api/v1/admin")):
+        if request.url.path.startswith((
+            "/api/v1/accounts", "/api/v1/history", "/api/v1/shared", "/api/v1/trips",
+            "/api/v1/admin", "/api/v1/tourism/plan",
+        )):
             response.headers["Cache-Control"] = "no-store"
         return response
 

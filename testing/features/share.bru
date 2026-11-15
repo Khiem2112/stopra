@@ -1,0 +1,24 @@
+meta {
+  name: Create fixed expiring public snapshot
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{backendUrl}}/history/{{savedId}}/shares
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{ownerA}}
+}
+
+script:post-response {
+  bru.setVar("sharePath", res.body.path); bru.setVar("shareId", res.body.id);
+}
+
+tests {
+  test("creates an expiring capability", () => { expect(res.status).to.equal(201); expect(res.body.expires_at).to.be.a("string"); });
+}
+

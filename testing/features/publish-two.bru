@@ -1,0 +1,29 @@
+meta {
+  name: Publish test metadata Two
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{backendUrl}}/admin/tourism/{{placeTwo}}/publish
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  Cookie: {{adminCookie}}
+}
+
+body:json {
+    { "expected_revision": {{revisionTwo}} }
+}
+
+script:post-response {
+  bru.setVar("revisionTwo", res.body.revision);
+}
+
+tests {
+  test("successful request", () => expect(res.status).to.equal(200));
+}
+

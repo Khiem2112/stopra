@@ -1,0 +1,20 @@
+meta {
+  name: Reject cross-owner UUID lookup
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{backendUrl}}/history/{{savedId}}
+  body: none
+  auth: none
+}
+
+headers {
+  Cookie: {{ownerB}}
+}
+
+tests {
+  test("does not disclose another owner's history", () => expect(res.status).to.equal(404));
+}
+
