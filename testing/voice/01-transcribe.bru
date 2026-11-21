@@ -1,0 +1,26 @@
+meta {
+  name: Transcribe Vietnamese Voice Prompt
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{backendUrl}}/voice/transcribe
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(voice-prompt.wav) @contentType(audio/wav)
+}
+
+assert {
+  res.status: eq 200
+  res.body.provider: eq elevenlabs
+}
+
+docs {
+  Select a local Vietnamese WAV recording under 5 MiB in Body > Multipart Form.
+  The backend needs ELEVENLABS_API_KEY and a reachable Redis instance.
+  This request uses ElevenLabs credits when sent to a configured backend.
+}

@@ -143,7 +143,7 @@ def create_app() -> FastAPI:
         response.headers["X-Request-ID"] = request_id
         if request.url.path.startswith((
             "/api/v1/accounts", "/api/v1/history", "/api/v1/shared", "/api/v1/trips",
-            "/api/v1/admin", "/api/v1/tourism/plan",
+            "/api/v1/admin", "/api/v1/tourism/plan", "/api/v1/voice/",
         )):
             response.headers["Cache-Control"] = "no-store"
         return response
