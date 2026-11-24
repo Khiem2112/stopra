@@ -1,0 +1,31 @@
+meta {
+  name: Stream Vietnamese Voice Confirmation
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{backendUrl}}/voice/tts
+  body: json
+  auth: none
+}
+
+headers {
+  Accept: audio/mpeg
+}
+
+body:json {
+  {
+    "text": "Bạn vừa nói: Đi từ Chợ Bến Thành đến Nhà thờ Đức Bà."
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.headers.content-type: eq audio/mpeg
+}
+
+docs {
+  The backend needs ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID and a reachable Redis instance.
+  Save the response as an MP3 to listen. A cache miss uses ElevenLabs credits.
+}

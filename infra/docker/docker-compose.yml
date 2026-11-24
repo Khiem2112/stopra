@@ -12,6 +12,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ../../script/init_db.sql:/docker-entrypoint-initdb.d/01_init_db.sql:ro
       - ../../script/migrate_tourism_and_accounts.sql:/docker-entrypoint-initdb.d/02_migrate_tourism_and_accounts.sql:ro
+      - ../../script/migrate_place_search_tags.sql:/docker-entrypoint-initdb.d/03_migrate_place_search_tags.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stopra} -d ${POSTGRES_DB:-stopra}"]
       interval: 5s
@@ -64,6 +65,16 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_STT_MODEL: ${ELEVENLABS_STT_MODEL:-scribe_v2}
+      ELEVENLABS_TTS_MODEL: ${ELEVENLABS_TTS_MODEL:-eleven_flash_v2_5}
+      ELEVENLABS_TIMEOUT_SECONDS: ${ELEVENLABS_TIMEOUT_SECONDS:-15.0}
+      VOICE_MAX_AUDIO_BYTES: ${VOICE_MAX_AUDIO_BYTES:-5242880}
+      VOICE_MAX_TTS_CHARS: ${VOICE_MAX_TTS_CHARS:-250}
+      VOICE_RATE_LIMIT_REQUESTS: ${VOICE_RATE_LIMIT_REQUESTS:-6}
+      VOICE_TTS_CACHE_TTL_SECONDS: ${VOICE_TTS_CACHE_TTL_SECONDS:-300}
+      FORWARDED_ALLOW_IPS: 127.0.0.1,172.30.14.2
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
@@ -75,6 +86,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      default:
+      ingress:
+        aliases: [backend-ingress]
 
   frontend:
     build:
@@ -87,6 +102,31 @@ services:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - backend
+    networks:
+      default:
+      ingress:
+        ipv4_address: 172.30.14.2
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: stopra-cloudflared
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - frontend
+    networks:
+      ingress:
+        ipv4_address: 172.30.14.3
+    restart: unless-stopped
+
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.30.14.0/28
 
 volumes:
   postgres_data:

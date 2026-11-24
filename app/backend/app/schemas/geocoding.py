@@ -23,6 +23,7 @@ class PlaceCandidate(BaseModel):
     lat: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
     lng: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
     confidence: float = Field(..., ge=0.0, le=1.0, allow_inf_nan=False)
+    tag_match: bool = False
     distance_meters: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
     source: PlaceSource
 

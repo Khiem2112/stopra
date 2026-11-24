@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.admin_logs import admin_router
 from app.api.v1.dependencies import get_metrics_registry, get_redis_client, get_request_id
 from app.api.v1.tourism import feature_router
+from app.api.v1.voice import voice_router
 from app.clients.llm_client import LLMClient, LLMErrorCode, LLMParserError
 from app.clients.osrm_client import OSRMClient
 from app.clients.redis_client import RedisCacheClient
@@ -316,4 +317,4 @@ async def get_metrics(
 
 api_v1_router.include_router(admin_router)
 api_v1_router.include_router(feature_router)
-
+api_v1_router.include_router(voice_router)

@@ -5,6 +5,7 @@ import { TripSheet } from './components/TripSheet';
 import { GpsTrackingControls } from './components/GpsTrackingControls';
 import { useGeolocation } from './hooks/useGeolocation';
 import { usePlanTrip } from './hooks/usePlanTrip';
+import { useSpeechPrompt } from './hooks/useSpeechPrompt';
 import type { CoordinateInput, PlaceCandidate, UnresolvedStopInfo } from './types/trip';
 
 const ADMIN_LOGS_PATH = '/admin/logs';
@@ -36,11 +37,15 @@ function StopraMapShell() {
   const latestGpsPosition = useRef(gpsPosition);
   useEffect(() => { latestGpsPosition.current = gpsPosition; }, [gpsPosition]);
 
-  const isSpeechSupported = false;
-  const speechStatus = 'idle' as const;
-  const speechError = null;
-  const useBrowserFallback = false;
-  const cancelListening = useCallback((): void => {}, []);
+  const {
+    isSupported: isSpeechSupported,
+    status: speechStatus,
+    error: speechError,
+    useBrowserFallback,
+    startListening,
+    stopListening,
+    cancelListening,
+  } = useSpeechPrompt();
 
   const {
     promptText,
@@ -81,7 +86,21 @@ function StopraMapShell() {
     void requestLocation();
   }, [clearLocation, gpsPosition, requestLocation]);
 
-  const handleToggleSpeech = useCallback((): void => {}, []);
+  const handleToggleSpeech = useCallback((): void => {
+    if (speechStatus === 'recording') {
+      stopListening();
+      return;
+    }
+    if (speechStatus === 'requesting') {
+      cancelListening();
+      return;
+    }
+    cancelPlanRequest();
+    startListening((transcript) => {
+      void submitPrompt(transcript, latestGpsPosition.current);
+    });
+  }, [cancelListening, cancelPlanRequest, speechStatus, startListening,
+    stopListening, submitPrompt]);
 
   const handleSubmitPrompt = useCallback(
     (overridePrompt?: string): void => {

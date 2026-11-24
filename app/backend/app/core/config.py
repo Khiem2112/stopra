@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV_PATH = Path(__file__).resolve().parents[4] / ".env"
@@ -24,6 +25,16 @@ class Settings(BaseSettings):
     osrm_timeout_seconds: float = 3.0
 
     llm_total_timeout_seconds: float = 15.0
+
+    elevenlabs_api_key: SecretStr = SecretStr("")
+    elevenlabs_voice_id: str = ""
+    elevenlabs_stt_model: str = "scribe_v2"
+    elevenlabs_tts_model: str = "eleven_flash_v2_5"
+    elevenlabs_timeout_seconds: float = Field(default=15.0, gt=0)
+    voice_max_audio_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
+    voice_max_tts_chars: int = Field(default=250, gt=0)
+    voice_rate_limit_requests: int = Field(default=6, gt=0)
+    voice_tts_cache_ttl_seconds: int = Field(default=300, gt=0)
 
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
