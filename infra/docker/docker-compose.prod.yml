@@ -1,0 +1,52 @@
+x-stopra-service: &stopra-service
+  restart: unless-stopped
+  logging:
+    driver: local
+
+services:
+  postgres:
+    <<: *stopra-service
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - type: bind
+        source: /srv/stopra-data/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+
+  redis:
+    <<: *stopra-service
+    ports: !reset []
+
+  osrm:
+    <<: *stopra-service
+    image: ${OSRM_IMAGE:?Set the image digest tested with the graph}
+    ports: !reset []
+    volumes:
+      - type: bind
+        source: ${OSRM_GRAPH_DIR:?Set the graph directory on EBS}
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+
+  backend:
+    <<: *stopra-service
+    build: !reset null
+    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/backend:${STOPRA_RELEASE:?Set the release SHA}
+    ports: !reset []
+
+  frontend:
+    <<: *stopra-service
+    build: !reset null
+    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/frontend:${STOPRA_RELEASE:?Set the release SHA}
+    ports: !reset []
+
+  cloudflared:
+    <<: *stopra-service
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set the tunnel token}
