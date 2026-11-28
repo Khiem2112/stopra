@@ -42,9 +42,11 @@ export function UnifiedSearchPanel({
         aria-label="Đang tìm địa điểm"
         className="mb-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-body text-muted shadow-lg backdrop-blur"
       >
-        {panel.mode === 'nearby'
-          ? `Đang tìm địa điểm cho "${panel.query}" trong dữ liệu PostGIS...`
-          : `Đang tìm "${panel.query}" trong dữ liệu PostGIS...`}
+        {panel.purpose === 'directions_destination'
+          ? `Đang tìm điểm đích "${panel.query}" trong dữ liệu PostGIS...`
+          : panel.mode === 'nearby'
+            ? `Đang tìm địa điểm cho "${panel.query}" trong dữ liệu PostGIS...`
+            : `Đang tìm "${panel.query}" trong dữ liệu PostGIS...`}
       </section>
     );
   }
@@ -188,8 +190,10 @@ export function UnifiedSearchPanel({
     );
   }
 
-  const heading =
-    panel.mode === 'nearby'
+  const isDirectionsDestination = panel.purpose === 'directions_destination';
+  const heading = isDirectionsDestination
+    ? `Chọn điểm đích cho "${panel.query}"`
+    : panel.mode === 'nearby'
       ? panel.landmarkName
         ? `Địa điểm gần ${panel.landmarkName}`
         : `Kết quả cho "${panel.query}"`
@@ -205,7 +209,11 @@ export function UnifiedSearchPanel({
       <div className="mb-2 flex items-center justify-between gap-2 px-1">
         <div className="min-w-0">
           <p className="truncate text-body font-semibold text-ink">{heading}</p>
-          <p className="text-body text-muted">Nguồn PostGIS · Chạm để xem trên bản đồ</p>
+          <p className="text-body text-muted">
+            {isDirectionsDestination
+              ? 'Nguồn PostGIS · Chọn điểm đích trước khi lấy vị trí GPS'
+              : 'Nguồn PostGIS · Chạm để xem trên bản đồ'}
+          </p>
         </div>
         <button
           type="button"

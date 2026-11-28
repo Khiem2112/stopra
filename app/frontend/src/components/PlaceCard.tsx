@@ -7,6 +7,7 @@ import { CloseIcon } from './Icons';
 type PlaceCardProps = {
   place: SelectedPlace;
   onClose: () => void;
+  notice?: ReactNode;
   actions?: ReactNode;
   className?: string;
 };
@@ -14,6 +15,7 @@ type PlaceCardProps = {
 export function PlaceCard({
   place,
   onClose,
+  notice,
   actions,
   className,
 }: PlaceCardProps): JSX.Element {
@@ -82,6 +84,8 @@ export function PlaceCard({
           <CloseIcon />
         </button>
       </div>
+
+      {notice ? <div className="mt-3">{notice}</div> : null}
 
       {actions ? <div className="mt-3 flex flex-wrap gap-2">{actions}</div> : null}
     </section>

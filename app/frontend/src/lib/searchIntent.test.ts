@@ -132,6 +132,39 @@ describe('classifySearchIntent', () => {
       destinationHint: 'Landmark 81',
     });
 
+    expect(classifySearchIntent('đi từ đây đến Landmark 81')).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'directions_from_here',
+      destinationHint: 'Landmark 81',
+    });
+
+    expect(classifySearchIntent('chỉ đường từ vị trí hiện tại đến 120 Nguyễn Huệ, Q.1')).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'directions_from_here',
+      destinationHint: '120 Nguyễn Huệ, Q.1',
+    });
+
+    expect(classifySearchIntent('đường từ đây tới Chợ Bến Thành.')).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'directions_from_here',
+      destinationHint: 'Chợ Bến Thành',
+    });
+
+    expect(classifySearchIntent('Chỉ đường đến Landmark 81 từ đây')).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'directions_from_here',
+      destinationHint: 'Landmark 81',
+    });
+
+    // Multi-stop routes starting from current location must remain full route plans.
+    const multiStopFromHere = classifySearchIntent(
+      'Đi từ vị trí hiện tại qua Bitexco Financial Tower rồi đến Hồ Con Rùa',
+    );
+    expect(multiStopFromHere.kind).toBe('route_plan');
+    if (multiStopFromHere.kind === 'route_plan') {
+      expect(multiStopFromHere.extensionHint).toBeUndefined();
+    }
+
     const addStop = classifySearchIntent('Ghé Landmark 81 trước khi đến Suối Tiên', {
       hasActiveRoute: true,
     });

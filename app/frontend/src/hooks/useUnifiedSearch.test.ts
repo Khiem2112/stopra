@@ -339,4 +339,92 @@ describe('useUnifiedSearch', () => {
     expect(onSelectPlace).toHaveBeenCalledTimes(1);
     expect(result.current.panel.kind).toBe('idle');
   });
+
+  it('resolves directions-from-here destination via PostGIS and emphasizes directions action instead of planning immediately', async () => {
+    mockApi.searchPlaces.mockResolvedValueOnce({
+      query: 'Landmark 81',
+      normalized_query: 'landmark 81',
+      candidates: [LANDMARK_81],
+      resolved: true,
+      best_match: LANDMARK_81,
+      cache_hit: false,
+      needs_disambiguation: false,
+    });
+
+    const onSelectPlace = vi.fn();
+    const onPlanRoute = vi.fn();
+    const { result } = renderHook(() =>
+      useUnifiedSearch({ hasActiveRoute: false, onSelectPlace, onPlanRoute }),
+    );
+
+    await act(async () => {
+      await result.current.submitQuery('Chỉ đường từ đây đến Landmark 81');
+    });
+
+    expect(mockApi.searchPlaces).toHaveBeenCalledWith('Landmark 81', 5, expect.any(AbortSignal));
+    expect(onPlanRoute).not.toHaveBeenCalled();
+    expect(onSelectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Landmark 81', origin: 'search_result' }),
+      { emphasizeDirectionsFromHere: true },
+    );
+  });
+
+  it('asks the user to pick an ambiguous directions-from-here destination before opening emphasized PlaceCard', async () => {
+    const branchA: PlaceCandidate = {
+      ...LANDMARK_81,
+      id: 101,
+      name: 'Highlands Coffee',
+      address: '07 Công trường Lam Sơn, Quận 1',
+      lat: 10.7768,
+      lng: 106.7031,
+      confidence: 0.98,
+    };
+    const branchB: PlaceCandidate = {
+      ...LANDMARK_81,
+      id: 102,
+      name: 'Highlands Coffee',
+      address: '720A Điện Biên Phủ, Bình Thạnh',
+      lat: 10.7949,
+      lng: 106.7219,
+      confidence: 0.97,
+    };
+    mockApi.searchPlaces.mockResolvedValueOnce({
+      query: 'Highlands Coffee',
+      normalized_query: 'highlands coffee',
+      candidates: [branchA, branchB],
+      resolved: true,
+      best_match: branchA,
+      cache_hit: false,
+      needs_disambiguation: false,
+    });
+
+    const onSelectPlace = vi.fn();
+    const onPlanRoute = vi.fn();
+    const { result } = renderHook(() =>
+      useUnifiedSearch({ hasActiveRoute: false, onSelectPlace, onPlanRoute }),
+    );
+
+    await act(async () => {
+      await result.current.submitQuery('Đường từ đây tới Highlands Coffee');
+    });
+
+    expect(onPlanRoute).not.toHaveBeenCalled();
+    expect(onSelectPlace).not.toHaveBeenCalled();
+    expect(result.current.panel).toMatchObject({
+      kind: 'suggestions',
+      purpose: 'directions_destination',
+      query: 'Highlands Coffee',
+    });
+
+    act(() => {
+      result.current.selectCandidate(branchB);
+    });
+    expect(onSelectPlace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Highlands Coffee',
+        address: '720A Điện Biên Phủ, Bình Thạnh',
+      }),
+      { emphasizeDirectionsFromHere: true },
+    );
+  });
 });

@@ -643,3 +643,395 @@ describe('Unified place and route search (TASK-17)', () => {
     expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
   });
 });
+
+describe('Directions from current location (TASK-18)', () => {
+  type GeoCallbacks = {
+    success: PositionCallback;
+    error: PositionErrorCallback | null;
+  };
+
+  let oneShotCalls: GeoCallbacks[];
+  let watchCalls: GeoCallbacks[];
+  let geolocationMock: Geolocation;
+
+  function makeGeoPosition(lat: number, lng: number, accuracy = 15): GeolocationPosition {
+    return {
+      timestamp: Date.now(),
+      coords: {
+        latitude: lat,
+        longitude: lng,
+        accuracy,
+        altitude: null,
+        altitudeAccuracy: null,
+        heading: null,
+        speed: null,
+        toJSON: () => ({}),
+      },
+      toJSON: () => ({}),
+    };
+  }
+
+  function makeGeoError(code: number): GeolocationPositionError {
+    return {
+      code,
+      message: 'geo error',
+      PERMISSION_DENIED: 1,
+      POSITION_UNAVAILABLE: 2,
+      TIMEOUT: 3,
+    };
+  }
+
+  const LANDMARK_81_GEOCODE = {
+    query: 'Landmark 81',
+    normalized_query: 'landmark 81',
+    candidates: [
+      {
+        id: 81,
+        name: 'Landmark 81',
+        category: 'landmark',
+        address: '720A Điện Biên Phủ, Bình Thạnh',
+        lat: 10.7949,
+        lng: 106.7219,
+        confidence: 0.99,
+        distance_meters: null,
+        source: 'postgis_direct' as const,
+      },
+    ],
+    resolved: true,
+    best_match: {
+      id: 81,
+      name: 'Landmark 81',
+      category: 'landmark',
+      address: '720A Điện Biên Phủ, Bình Thạnh',
+      lat: 10.7949,
+      lng: 106.7219,
+      confidence: 0.99,
+      distance_meters: null,
+      source: 'postgis_direct' as const,
+    },
+    cache_hit: false,
+    needs_disambiguation: false,
+  };
+
+  beforeEach(() => {
+    oneShotCalls = [];
+    watchCalls = [];
+    vi.stubGlobal('isSecureContext', true);
+    geolocationMock = {
+      getCurrentPosition: vi.fn((success, failure) => {
+        oneShotCalls.push({ success, error: failure ?? null });
+      }),
+      watchPosition: vi.fn((success, failure) => {
+        watchCalls.push({ success, error: failure ?? null });
+        return watchCalls.length;
+      }),
+      clearWatch: vi.fn(),
+    };
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: geolocationMock,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('Criterion A: searching Landmark 81 does not invoke GPS; clicking directions button requests one-shot GPS and plans one explicit 2-stop route', async () => {
+    mockApi.searchPlaces.mockResolvedValueOnce(LANDMARK_81_GEOCODE);
+    mockApi.planTripFromStops.mockResolvedValueOnce({
+      ...PLANNED_RESPONSE,
+      stops: [
+        {
+          id: 'origin-gps',
+          label: 'Vị trí hiện tại (GPS)',
+          lat: 10.775,
+          lng: 106.701,
+          order_index: 1,
+          is_start: true,
+          is_end: false,
+          confidence: 1,
+          source: 'gps',
+          address: null,
+        },
+        {
+          id: 'search-81',
+          label: 'Landmark 81',
+          lat: 10.7949,
+          lng: 106.7219,
+          order_index: 2,
+          is_start: false,
+          is_end: true,
+          confidence: 0.99,
+          source: 'postgis_direct',
+          address: '720A Điện Biên Phủ, Bình Thạnh',
+        },
+      ],
+    });
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    fireEvent.change(input, { target: { value: 'Landmark 81' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(geolocationMock.getCurrentPosition).not.toHaveBeenCalled();
+    expect(geolocationMock.watchPosition).not.toHaveBeenCalled();
+
+    const directionsBtn = screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' });
+    expect(directionsBtn.getAttribute('data-emphasized')).toBe('false');
+    fireEvent.click(directionsBtn);
+
+    expect(geolocationMock.getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Đang lấy vị trí GPS hiện tại...')).toBeDefined();
+
+    oneShotCalls[0].success(makeGeoPosition(10.775, 106.701));
+
+    const summary = await screen.findByLabelText('Tóm tắt lộ trình');
+    expect(summary.textContent).toContain('2 điểm dừng');
+    expect(mockApi.planTripFromPrompt).not.toHaveBeenCalled();
+    expect(mockApi.planTripFromStops).toHaveBeenCalledTimes(1);
+    expect(mockApi.planTripFromStops).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pin_end: true,
+        return_to_start: false,
+        stops: [
+          expect.objectContaining({
+            lat: 10.775,
+            lng: 106.701,
+            is_start: true,
+            is_end: false,
+            source: 'gps',
+          }),
+          expect.objectContaining({
+            label: 'Landmark 81',
+            lat: 10.7949,
+            lng: 106.7219,
+            is_start: false,
+            is_end: true,
+            source: 'postgis_direct',
+          }),
+        ],
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('Criterion B: handles "Chỉ đường từ đây đến Landmark 81" via text/voice, disambiguates ambiguous destination, and recovers from GPS denial via map-picked origin', async () => {
+    const highlandsCandidates = [
+      {
+        id: 101,
+        name: 'Highlands Coffee',
+        category: 'cafe',
+        address: '07 Công trường Lam Sơn, Quận 1',
+        lat: 10.7768,
+        lng: 106.7031,
+        confidence: 0.98,
+        distance_meters: null,
+        source: 'postgis_direct' as const,
+      },
+      {
+        id: 102,
+        name: 'Highlands Coffee',
+        category: 'cafe',
+        address: '720A Điện Biên Phủ, Bình Thạnh',
+        lat: 10.7949,
+        lng: 106.7219,
+        confidence: 0.97,
+        distance_meters: null,
+        source: 'postgis_direct' as const,
+      },
+    ];
+
+    mockApi.searchPlaces
+      .mockResolvedValueOnce({
+        query: 'Highlands Coffee',
+        normalized_query: 'highlands coffee',
+        candidates: highlandsCandidates,
+        resolved: true,
+        best_match: highlandsCandidates[0],
+        cache_hit: false,
+        needs_disambiguation: false,
+      })
+      .mockResolvedValueOnce(LANDMARK_81_GEOCODE);
+
+    mockApi.planTripFromStops.mockResolvedValueOnce({
+      ...PLANNED_RESPONSE,
+      routing_mode: 'fallback_haversine',
+    });
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    // Ambiguous destination prompts candidate choice before opening PlaceCard.
+    fireEvent.change(input, { target: { value: 'Chỉ đường từ đây đến Highlands Coffee' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    expect(await screen.findByText('Chọn điểm đích cho "Highlands Coffee"')).toBeDefined();
+    expect(geolocationMock.getCurrentPosition).not.toHaveBeenCalled();
+    expect(mockApi.planTripFromPrompt).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('720A Điện Biên Phủ, Bình Thạnh'));
+    expect(screen.getByRole('heading', { name: 'Highlands Coffee' })).toBeDefined();
+    expect(
+      screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' }).getAttribute('data-emphasized'),
+    ).toBe('true');
+
+    // Voice prompt "Chỉ đường từ đây đến Landmark 81" resolves destination and emphasizes CTA without calling GPS.
+    mockSpeech.startListening.mockImplementationOnce((onTranscript: (text: string) => void) => {
+      onTranscript('Chỉ đường từ đây đến Landmark 81.');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Giọng nói' }));
+
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(geolocationMock.getCurrentPosition).not.toHaveBeenCalled();
+    const emphasizedBtn = screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' });
+    expect(emphasizedBtn.getAttribute('data-emphasized')).toBe('true');
+
+    // Trigger GPS and simulate permission denial; destination must remain intact with recovery actions.
+    fireEvent.click(emphasizedBtn);
+    expect(geolocationMock.getCurrentPosition).toHaveBeenCalledTimes(1);
+    oneShotCalls[0].error?.(makeGeoError(1));
+
+    const gpsAlert = await screen.findByRole('alert', { name: 'Lỗi định vị GPS' });
+    expect(gpsAlert.textContent).toContain('chưa cấp quyền GPS');
+    expect(screen.getByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Thử lại GPS' })).toBeDefined();
+
+    // Pick origin on map; cancelling keeps destination; picking on map plans explicit route with Haversine fallback intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn điểm xuất phát trên bản đồ' }));
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-map-pick-active')).toBe('true');
+    expect(screen.queryByLabelText('Thông tin địa điểm')).toBeNull();
+
+    // Tapping map while picking origin must not replace destination PlaceCard; it plans the explicit route directly.
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+
+    const summary = await screen.findByLabelText('Tóm tắt lộ trình');
+    expect(summary.textContent).toContain('Tuyến dự phòng');
+    expect(mockApi.planTripFromStops).toHaveBeenCalledTimes(1);
+    expect(mockApi.planTripFromStops).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pin_end: true,
+        stops: [
+          expect.objectContaining({
+            lat: 10.779,
+            lng: 106.699,
+            is_start: true,
+            is_end: false,
+            source: 'map_pin',
+          }),
+          expect.objectContaining({
+            label: 'Landmark 81',
+            lat: 10.7949,
+            lng: 106.7219,
+            is_start: false,
+            is_end: true,
+          }),
+        ],
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('Criterion C: inspecting places never requests GPS, movement after planning never replans, and late callbacks after cancel or destination change are ignored', async () => {
+    mockApi.planTripFromStops.mockResolvedValueOnce(PLANNED_RESPONSE);
+
+    render(<App />);
+
+    // Tapping map POI opens PlaceCard without requesting GPS.
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+    expect(screen.getByRole('heading', { name: 'Bưu điện Trung tâm Sài Gòn' })).toBeDefined();
+    expect(geolocationMock.getCurrentPosition).not.toHaveBeenCalled();
+
+    // Start one-shot GPS, then cancel before browser responds; late callback must be ignored.
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' }));
+    expect(geolocationMock.getCurrentPosition).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
+    oneShotCalls[0].success(makeGeoPosition(10.77, 106.7));
+    expect(mockApi.planTripFromStops).not.toHaveBeenCalled();
+
+    // Start one-shot GPS on POI A, then switch destination to Empty Point B; late callback for A must be ignored.
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' }));
+    expect(geolocationMock.getCurrentPosition).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map Empty' }));
+    expect(screen.getByRole('heading', { name: 'Vị trí đã chọn trên bản đồ' })).toBeDefined();
+
+    oneShotCalls[1].success(makeGeoPosition(10.77, 106.7));
+    await waitFor(() => {
+      expect(mockApi.planTripFromStops).not.toHaveBeenCalled();
+    });
+
+    // Now request directions for the new destination B and let it succeed.
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' }));
+    expect(geolocationMock.getCurrentPosition).toHaveBeenCalledTimes(3);
+    oneShotCalls[2].success(makeGeoPosition(10.775, 106.701));
+
+    expect(await screen.findByLabelText('Tóm tắt lộ trình')).toBeDefined();
+    expect(mockApi.planTripFromStops).toHaveBeenCalledTimes(1);
+    expect(mockApi.planTripFromStops).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        stops: [
+          expect.objectContaining({ lat: 10.775, lng: 106.701, is_start: true }),
+          expect.objectContaining({ lat: 10.78123, lng: 106.70543, is_end: true }),
+        ],
+      }),
+      expect.any(AbortSignal),
+    );
+
+    // Enable live GPS tracking and emit moving coordinates; route must never replan automatically.
+    fireEvent.click(screen.getByRole('button', { name: 'Tùy chọn' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Theo dõi GPS' }));
+    expect(geolocationMock.watchPosition).toHaveBeenCalledTimes(1);
+
+    watchCalls[0].success(makeGeoPosition(10.776, 106.702));
+    watchCalls[0].success(makeGeoPosition(10.777, 106.703));
+    watchCalls[0].success(makeGeoPosition(10.778, 106.704));
+
+    expect(mockApi.planTripFromStops).toHaveBeenCalledTimes(1);
+    expect(mockApi.planTripFromPrompt).not.toHaveBeenCalled();
+  });
+
+  it('supports retrying GPS after timeout, cancelling map-pick origin without losing destination, and hides directions action for invalid coordinates', async () => {
+    mockApi.planTripFromStops.mockResolvedValueOnce(PLANNED_RESPONSE);
+
+    render(<App />);
+
+    // Open a valid map POI, fail GPS with timeout, cancel map pick to verify destination is kept, then retry GPS successfully.
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' }));
+    oneShotCalls[0].error?.(makeGeoError(3));
+
+    const timeoutAlert = await screen.findByRole('alert', { name: 'Lỗi định vị GPS' });
+    expect(timeoutAlert.textContent).toContain('Hết thời gian chờ');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn điểm xuất phát trên bản đồ' }));
+    expect(latestMapProps?.mapPickTarget).toMatchObject({ kind: 'directions_origin' });
+
+    // Cancel map pick restores PlaceCard with preserved destination and recovery options.
+    latestMapProps?.onCancelMapPick();
+    expect(await screen.findByRole('heading', { name: 'Bưu điện Trung tâm Sài Gòn' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại GPS' }));
+    expect(geolocationMock.getCurrentPosition).toHaveBeenCalledTimes(2);
+    oneShotCalls[1].success(makeGeoPosition(10.772, 106.698));
+
+    expect(await screen.findByLabelText('Tóm tắt lộ trình')).toBeDefined();
+    expect(mockApi.planTripFromStops).toHaveBeenCalledTimes(1);
+
+    // Selecting a place with invalid coordinates must not expose the directions button.
+    latestMapProps?.onInspectMapPlace?.({
+      id: 'invalid-place',
+      name: 'Địa điểm thiếu tọa độ',
+      address: null,
+      category: null,
+      lat: Number.NaN,
+      lng: 106.7,
+      origin: 'map_point',
+      isRecognized: false,
+      source: null,
+    });
+    expect(await screen.findByRole('heading', { name: 'Địa điểm thiếu tọa độ' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' })).toBeNull();
+  });
+});

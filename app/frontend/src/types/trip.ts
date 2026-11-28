@@ -188,7 +188,8 @@ export type SamplePromptItem = {
 export type MapPickTarget =
   | { kind: 'manual' }
   | { kind: 'start' }
-  | { kind: 'unresolved'; stopId: string; labelHint: string };
+  | { kind: 'unresolved'; stopId: string; labelHint: string }
+  | { kind: 'directions_origin'; destination: SelectedPlace };
 
 export type StopMarkerItem = {
   id: string;

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildDirectionsStops,
+  createExplicitStopFromSelectedPlace,
   createSelectedPlaceFromStopMarker,
   extractPlaceFromMapClick,
+  hasValidCoordinates,
   type MapRenderedFeatureLike,
 } from './mapPlace';
 
@@ -107,5 +110,57 @@ describe('mapPlace helpers', () => {
       isEnd: false,
       confidence: 0.96,
     });
+  });
+
+  it('validates coordinates and builds explicit 2-stop directions payloads cleanly', () => {
+    expect(hasValidCoordinates(10.7769, 106.7009)).toBe(true);
+    expect(hasValidCoordinates(Number.NaN, 106.7)).toBe(false);
+    expect(hasValidCoordinates(91, 106.7)).toBe(false);
+    expect(hasValidCoordinates(10.7, 181)).toBe(false);
+
+    const destination = {
+      id: 'search-81',
+      name: 'Landmark 81',
+      address: '720A Điện Biên Phủ, Bình Thạnh',
+      category: 'Địa danh',
+      lat: 10.7949,
+      lng: 106.7219,
+      origin: 'search_result' as const,
+      isRecognized: true,
+      source: 'postgis_direct',
+      confidence: 0.99,
+    };
+
+    const singleStop = createExplicitStopFromSelectedPlace(destination, { isEnd: true });
+    expect(singleStop).toEqual({
+      id: 'search-81',
+      label: 'Landmark 81',
+      lat: 10.7949,
+      lng: 106.7219,
+      is_start: false,
+      is_end: true,
+      source: 'postgis_direct',
+      address: '720A Điện Biên Phủ, Bình Thạnh',
+      confidence: 0.99,
+    });
+
+    const [originStop, destStop] = buildDirectionsStops(
+      { lat: 10.775, lng: 106.701, label: 'Vị trí hiện tại (GPS)' },
+      destination,
+      'gps',
+    );
+    expect(originStop).toEqual({
+      id: 'origin-gps',
+      label: 'Vị trí hiện tại (GPS)',
+      lat: 10.775,
+      lng: 106.701,
+      is_start: true,
+      is_end: false,
+      source: 'gps',
+      confidence: 1,
+    });
+    expect(destStop.is_start).toBe(false);
+    expect(destStop.is_end).toBe(true);
+    expect(destStop.label).toBe('Landmark 81');
   });
 });

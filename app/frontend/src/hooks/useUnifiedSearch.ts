@@ -10,9 +10,15 @@ import type { AmbiguousIntentReason } from '../lib/searchIntent';
 import { ApiClientError, searchPlaces, searchPlacesNearLandmark } from '../services/api';
 import type { PlaceCandidate, SelectedPlace } from '../types/trip';
 
+export type UnifiedSearchPurpose = 'place' | 'directions_destination';
+
+export type PlaceSelectionOptions = {
+  emphasizeDirectionsFromHere?: boolean;
+};
+
 export type UnifiedSearchPanelState =
   | { kind: 'idle' }
-  | { kind: 'loading'; query: string; mode: 'direct' | 'nearby' }
+  | { kind: 'loading'; query: string; mode: 'direct' | 'nearby'; purpose?: UnifiedSearchPurpose }
   | {
       kind: 'suggestions';
       query: string;
@@ -20,18 +26,21 @@ export type UnifiedSearchPanelState =
       candidates: PlaceCandidate[];
       landmarkName: string | null;
       isLiveAutocomplete: boolean;
+      purpose?: UnifiedSearchPurpose;
     }
   | {
       kind: 'empty';
       query: string;
       mode: 'direct' | 'nearby';
       landmarkMissing?: boolean;
+      purpose?: UnifiedSearchPurpose;
     }
   | {
       kind: 'error';
       query: string;
       message: string;
       code: string | null;
+      purpose?: UnifiedSearchPurpose;
     }
   | {
       kind: 'ambiguous_intent';
@@ -41,12 +50,18 @@ export type UnifiedSearchPanelState =
     };
 
 type RetryableSearchAction =
-  | { kind: 'direct'; query: string }
-  | { kind: 'nearby'; category: string; landmark: string; displayQuery: string };
+  | { kind: 'direct'; query: string; purpose: UnifiedSearchPurpose }
+  | {
+      kind: 'nearby';
+      category: string;
+      landmark: string;
+      displayQuery: string;
+      purpose: UnifiedSearchPurpose;
+    };
 
 export type UseUnifiedSearchOptions = {
   hasActiveRoute: boolean;
-  onSelectPlace: (place: SelectedPlace) => void;
+  onSelectPlace: (place: SelectedPlace, options?: PlaceSelectionOptions) => void;
   onPlanRoute: (prompt: string) => void | Promise<void>;
   debounceMs?: number;
 };
@@ -98,6 +113,20 @@ export function useUnifiedSearch({
   const onPlanRouteRef = useRef(onPlanRoute);
   onPlanRouteRef.current = onPlanRoute;
 
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
+
+  const notifySelectedPlace = useCallback(
+    (place: SelectedPlace, purpose: UnifiedSearchPurpose): void => {
+      if (purpose === 'directions_destination') {
+        onSelectPlaceRef.current(place, { emphasizeDirectionsFromHere: true });
+        return;
+      }
+      onSelectPlaceRef.current(place);
+    },
+    [],
+  );
+
   const clearPendingWork = useCallback((): number => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
@@ -136,7 +165,11 @@ export function useUnifiedSearch({
   }, [clearPendingWork]);
 
   const executeDirectSearch = useCallback(
-    async (query: string, isLiveAutocomplete: boolean): Promise<void> => {
+    async (
+      query: string,
+      isLiveAutocomplete: boolean,
+      purpose: UnifiedSearchPurpose = 'place',
+    ): Promise<void> => {
       const cleanTerm = cleanQueryText(query);
       if (!cleanTerm) {
         setPanel({ kind: 'idle' });
@@ -148,8 +181,8 @@ export function useUnifiedSearch({
       abortControllerRef.current = controller;
 
       if (!isLiveAutocomplete) {
-        lastRetryActionRef.current = { kind: 'direct', query: cleanTerm };
-        setPanel({ kind: 'loading', query: cleanTerm, mode: 'direct' });
+        lastRetryActionRef.current = { kind: 'direct', query: cleanTerm, purpose };
+        setPanel({ kind: 'loading', query: cleanTerm, mode: 'direct', purpose });
       }
 
       try {
@@ -167,6 +200,7 @@ export function useUnifiedSearch({
               candidates: result.candidates,
               landmarkName: null,
               isLiveAutocomplete: true,
+              purpose,
             });
           } else {
             setPanel({ kind: 'idle' });
@@ -175,13 +209,13 @@ export function useUnifiedSearch({
         }
 
         if (result.candidates.length === 0) {
-          setPanel({ kind: 'empty', query: cleanTerm, mode: 'direct' });
+          setPanel({ kind: 'empty', query: cleanTerm, mode: 'direct', purpose });
           return;
         }
 
         if (isConfidentSinglePlaceMatch(result) && result.best_match) {
           setPanel({ kind: 'idle' });
-          onSelectPlaceRef.current(createSelectedPlaceFromCandidate(result.best_match));
+          notifySelectedPlace(createSelectedPlaceFromCandidate(result.best_match), purpose);
           return;
         }
 
@@ -192,6 +226,7 @@ export function useUnifiedSearch({
           candidates: result.candidates,
           landmarkName: null,
           isLiveAutocomplete: false,
+          purpose,
         });
       } catch (cause: unknown) {
         if (isAbortError(cause) || controller.signal.aborted || requestSeqRef.current !== seq) {
@@ -207,6 +242,7 @@ export function useUnifiedSearch({
             query: cleanTerm,
             message: cause.message,
             code: cause.code,
+            purpose,
           });
         } else {
           setPanel({
@@ -214,6 +250,7 @@ export function useUnifiedSearch({
             query: cleanTerm,
             message: 'Không thể tìm địa điểm lúc này. Vui lòng thử lại.',
             code: null,
+            purpose,
           });
         }
       } finally {
@@ -222,7 +259,7 @@ export function useUnifiedSearch({
         }
       }
     },
-    [clearPendingWork],
+    [clearPendingWork, notifySelectedPlace],
   );
 
   const executeNearbySearch = useCallback(
@@ -231,6 +268,7 @@ export function useUnifiedSearch({
       landmark: string,
       displayQuery: string,
       isLiveAutocomplete: boolean,
+      purpose: UnifiedSearchPurpose = 'place',
     ): Promise<void> => {
       const seq = clearPendingWork();
       const controller = new AbortController();
@@ -242,8 +280,9 @@ export function useUnifiedSearch({
           category,
           landmark,
           displayQuery,
+          purpose,
         };
-        setPanel({ kind: 'loading', query: displayQuery, mode: 'nearby' });
+        setPanel({ kind: 'loading', query: displayQuery, mode: 'nearby', purpose });
       }
 
       try {
@@ -267,6 +306,7 @@ export function useUnifiedSearch({
               query: displayQuery,
               mode: 'nearby',
               landmarkMissing: result.landmark === null,
+              purpose,
             });
           }
           return;
@@ -279,6 +319,7 @@ export function useUnifiedSearch({
           candidates: result.candidates,
           landmarkName: result.landmark?.name ?? landmark,
           isLiveAutocomplete,
+          purpose,
         });
       } catch (cause: unknown) {
         if (isAbortError(cause) || controller.signal.aborted || requestSeqRef.current !== seq) {
@@ -293,6 +334,7 @@ export function useUnifiedSearch({
             query: displayQuery,
             message: cause.message,
             code: cause.code,
+            purpose,
           });
         } else {
           setPanel({
@@ -300,6 +342,7 @@ export function useUnifiedSearch({
             query: displayQuery,
             message: 'Không thể tìm địa điểm gần địa danh lúc này. Vui lòng thử lại.',
             code: null,
+            purpose,
           });
         }
       } finally {
@@ -367,6 +410,22 @@ export function useUnifiedSearch({
       });
 
       if (intent.kind === 'route_plan') {
+        if (intent.extensionHint === 'directions_from_here' && intent.destinationHint) {
+          const nearbyDest = extractCategoryNearLandmark(intent.destinationHint);
+          if (nearbyDest) {
+            await executeNearbySearch(
+              nearbyDest.category,
+              nearbyDest.landmark,
+              cleanQueryText(intent.destinationHint),
+              false,
+              'directions_destination',
+            );
+            return;
+          }
+          await executeDirectSearch(intent.destinationHint, false, 'directions_destination');
+          return;
+        }
+
         setPanel({ kind: 'idle' });
         await onPlanRouteRef.current(intent.prompt);
         return;
@@ -399,11 +458,16 @@ export function useUnifiedSearch({
 
   const selectCandidate = useCallback(
     (candidate: PlaceCandidate): void => {
+      const currentPanel = panelRef.current;
+      const purpose: UnifiedSearchPurpose =
+        currentPanel.kind === 'suggestions' && currentPanel.purpose === 'directions_destination'
+          ? 'directions_destination'
+          : 'place';
       clearPendingWork();
       setPanel({ kind: 'idle' });
-      onSelectPlaceRef.current(createSelectedPlaceFromCandidate(candidate));
+      notifySelectedPlace(createSelectedPlaceFromCandidate(candidate), purpose);
     },
-    [clearPendingWork],
+    [clearPendingWork, notifySelectedPlace],
   );
 
   const choosePlaceSearchFromAmbiguous = useCallback(async (): Promise<void> => {
@@ -435,10 +499,16 @@ export function useUnifiedSearch({
       return;
     }
     if (action.kind === 'nearby') {
-      await executeNearbySearch(action.category, action.landmark, action.displayQuery, false);
+      await executeNearbySearch(
+        action.category,
+        action.landmark,
+        action.displayQuery,
+        false,
+        action.purpose,
+      );
       return;
     }
-    await executeDirectSearch(action.query, false);
+    await executeDirectSearch(action.query, false, action.purpose);
   }, [executeDirectSearch, executeNearbySearch]);
 
   return {

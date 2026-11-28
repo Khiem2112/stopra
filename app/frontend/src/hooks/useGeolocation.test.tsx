@@ -140,4 +140,96 @@ describe('foreground geolocation', () => {
     unmount(); expect(await pending).toBeNull();
     act(() => oneShots[1].success(fix()));
   });
+
+  it('acquires standalone one-shot position via requestCurrentPosition without affecting tracking or shared state', async () => {
+    const { result } = renderHook(useGeolocation);
+    act(() => result.current.startTracking());
+    act(() => callbacks[0].success(fix(Date.now(), 10, 10.771)));
+    expect(result.current.isTracking).toBe(true);
+    expect(result.current.trackedPosition?.lat).toBe(10.771);
+
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[0].success(fix(Date.now(), 8, 10.785)));
+    expect(await pending).toEqual({
+      status: 'success',
+      position: { lat: 10.785, lng: 106.7, label: 'Vị trí hiện tại (GPS)' },
+    });
+
+    // Standalone one-shot must stay independent of live tracking and shared prompt GPS state.
+    expect(result.current.position).toBeNull();
+    expect(result.current.error).toBeNull();
+    expect(result.current.trackedPosition?.lat).toBe(10.771);
+    expect(active.size).toBe(1);
+  });
+
+  it('returns structured errors for permission denial, timeout, position unavailable, unknown, support, and invalid coordinates', async () => {
+    const { result } = renderHook(useGeolocation);
+
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[0].error?.(error(1)));
+    expect(await pending).toMatchObject({ status: 'error', reason: 'permission_denied' });
+
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[1].error?.(error(2)));
+    expect(await pending).toMatchObject({ status: 'error', reason: 'position_unavailable' });
+
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[2].error?.(error(3)));
+    expect(await pending).toMatchObject({ status: 'error', reason: 'timeout' });
+
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[3].error?.(error(99)));
+    expect(await pending).toMatchObject({ status: 'error', reason: 'unknown' });
+
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[4].success(fix(Date.now(), 5, Number.NaN)));
+    expect(await pending).toMatchObject({ status: 'error', reason: 'invalid_coordinates' });
+
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    act(() => oneShots[5].success(fix(Date.now(), 5, 95)));
+    expect(await pending).toMatchObject({ status: 'error', reason: 'invalid_coordinates' });
+
+    vi.stubGlobal('isSecureContext', false);
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    expect(await pending).toMatchObject({ status: 'error', reason: 'insecure_context' });
+
+    vi.stubGlobal('isSecureContext', true);
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: undefined });
+    act(() => { pending = result.current.requestCurrentPosition(); });
+    expect(await pending).toMatchObject({ status: 'error', reason: 'unsupported' });
+  });
+
+  it('cancels pending requestCurrentPosition cleanly and ignores late callbacks after cancel, supersede, or unmount', async () => {
+    const { result, unmount } = renderHook(useGeolocation);
+
+    let firstPending: Promise<unknown> = Promise.resolve();
+    act(() => { firstPending = result.current.requestCurrentPosition(); });
+    act(() => result.current.cancelCurrentPosition());
+    expect(await firstPending).toEqual({ status: 'cancelled' });
+
+    // Late success or error callback from the cancelled call must be ignored.
+    act(() => oneShots[0].success(fix(Date.now(), 10, 10.79)));
+    act(() => oneShots[0].error?.(error(1)));
+
+    // Superseding an in-flight call cancels the first promise while resolving the second cleanly.
+    let superseded: Promise<unknown> = Promise.resolve();
+    let latest: Promise<unknown> = Promise.resolve();
+    act(() => { superseded = result.current.requestCurrentPosition(); });
+    act(() => { latest = result.current.requestCurrentPosition(); });
+    expect(await superseded).toEqual({ status: 'cancelled' });
+    act(() => oneShots[1].success(fix(Date.now(), 10, 10.71)));
+    act(() => oneShots[2].success(fix(Date.now(), 10, 10.78)));
+    expect(await latest).toEqual({
+      status: 'success',
+      position: { lat: 10.78, lng: 106.7, label: 'Vị trí hiện tại (GPS)' },
+    });
+
+    let unmountPending: Promise<unknown> = Promise.resolve();
+    act(() => { unmountPending = result.current.requestCurrentPosition(); });
+    unmount();
+    expect(await unmountPending).toEqual({ status: 'cancelled' });
+    act(() => oneShots[3].success(fix(Date.now(), 10, 10.79)));
+  });
 });

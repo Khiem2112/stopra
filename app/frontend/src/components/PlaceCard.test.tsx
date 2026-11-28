@@ -81,4 +81,36 @@ describe('PlaceCard', () => {
     expect(screen.getByText('Điểm 3')).toBeDefined();
     expect(screen.getByText('Kết thúc')).toBeDefined();
   });
+
+  it('renders optional notice content above multiple action buttons cleanly', () => {
+    const place: SelectedPlace = {
+      id: 'search-81',
+      name: 'Landmark 81',
+      address: '720A Điện Biên Phủ, Bình Thạnh',
+      category: 'Địa danh',
+      lat: 10.7949,
+      lng: 106.7219,
+      origin: 'search_result',
+      isRecognized: true,
+      source: 'postgis_direct',
+    };
+
+    render(
+      <PlaceCard
+        place={place}
+        onClose={vi.fn()}
+        notice={<p role="status">Nhấn nút bên dưới để lấy vị trí hiện tại.</p>}
+        actions={
+          <>
+            <button type="button">Chỉ đường từ vị trí hiện tại</button>
+            <button type="button">Thêm vào lộ trình</button>
+          </>
+        }
+      />,
+    );
+
+    expect(screen.getByRole('status').textContent).toContain('vị trí hiện tại');
+    expect(screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Thêm vào lộ trình' })).toBeDefined();
+  });
 });

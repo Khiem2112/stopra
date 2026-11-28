@@ -1,5 +1,11 @@
 import { formatPlaceCategoryLabel } from './format';
-import type { PlaceCandidate, SelectedPlace, StopMarkerItem } from '../types/trip';
+import type {
+  CoordinateInput,
+  ExplicitStopInput,
+  PlaceCandidate,
+  SelectedPlace,
+  StopMarkerItem,
+} from '../types/trip';
 
 export type MapRenderedFeatureLike = {
   id?: string | number;
@@ -231,4 +237,72 @@ export function createSelectedPlaceFromCandidate(candidate: PlaceCandidate): Sel
     source: candidate.source,
     confidence: candidate.confidence,
   };
+}
+
+export function hasValidCoordinates(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  );
+}
+
+export function createExplicitStopFromSelectedPlace(
+  place: SelectedPlace,
+  role?: { isStart?: boolean; isEnd?: boolean },
+): ExplicitStopInput {
+  const stopId = (place.stopId ?? place.id).trim() || `place-${place.lat.toFixed(5)}-${place.lng.toFixed(5)}`;
+  const trimmedName = place.name.trim();
+  const label = trimmedName || `Điểm đến (${place.lat.toFixed(4)}, ${place.lng.toFixed(4)})`;
+  const trimmedSource = place.source?.trim();
+  const trimmedAddress = place.address?.trim();
+
+  return {
+    id: stopId,
+    label,
+    lat: place.lat,
+    lng: place.lng,
+    is_start: Boolean(role?.isStart),
+    is_end: Boolean(role?.isEnd),
+    ...(trimmedSource ? { source: trimmedSource } : {}),
+    ...(trimmedAddress ? { address: trimmedAddress } : {}),
+    ...(typeof place.confidence === 'number' && Number.isFinite(place.confidence)
+      ? { confidence: Math.min(1, Math.max(0, place.confidence)) }
+      : {}),
+  };
+}
+
+export function buildDirectionsStops(
+  origin: CoordinateInput,
+  destination: SelectedPlace,
+  originSource: 'gps' | 'map_pin',
+): [ExplicitStopInput, ExplicitStopInput] {
+  const originLabel =
+    origin.label?.trim() ||
+    (originSource === 'gps'
+      ? 'Vị trí hiện tại (GPS)'
+      : `Điểm xuất phát (${origin.lat.toFixed(4)}, ${origin.lng.toFixed(4)})`);
+
+  const originStop: ExplicitStopInput = {
+    id: originSource === 'gps' ? 'origin-gps' : 'origin-map-pin',
+    label: originLabel,
+    lat: origin.lat,
+    lng: origin.lng,
+    is_start: true,
+    is_end: false,
+    source: originSource,
+    confidence: 1,
+  };
+
+  const destinationStop = createExplicitStopFromSelectedPlace(destination, {
+    isStart: false,
+    isEnd: true,
+  });
+
+  if (destinationStop.id === originStop.id) {
+    destinationStop.id = `dest-${destinationStop.id}`;
+  }
+
+  return [originStop, destinationStop];
 }

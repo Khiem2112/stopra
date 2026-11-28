@@ -8,9 +8,14 @@ import { useGeolocation } from './hooks/useGeolocation';
 import { usePlanTrip } from './hooks/usePlanTrip';
 import { useSpeechPrompt } from './hooks/useSpeechPrompt';
 import { useUnifiedSearch } from './hooks/useUnifiedSearch';
+import type { PlaceSelectionOptions } from './hooks/useUnifiedSearch';
 import { useVisualViewportOffset } from './hooks/useVisualViewportOffset';
 import { cn } from './lib/cn';
-import { createSelectedPlaceFromStopMarker } from './lib/mapPlace';
+import {
+  buildDirectionsStops,
+  createSelectedPlaceFromStopMarker,
+  hasValidCoordinates,
+} from './lib/mapPlace';
 import type {
   CoordinateInput,
   MapPickTarget,
@@ -39,10 +44,26 @@ function isAdminLogsRoute(pathname: string): boolean {
   return normalized === ADMIN_LOGS_PATH;
 }
 
+type DirectionsFromHereState =
+  | { status: 'idle'; placeId: null; errorMessage: null }
+  | { status: 'locating'; placeId: string; errorMessage: null }
+  | { status: 'error'; placeId: string; errorMessage: string };
+
+const IDLE_DIRECTIONS_STATE: DirectionsFromHereState = {
+  status: 'idle',
+  placeId: null,
+  errorMessage: null,
+};
+
 function StopraMapShell(): JSX.Element {
   const gps = useGeolocation();
   const [gpsRecenterRequest, setGpsRecenterRequest] = useState<CoordinateInput & { nonce: number }>();
   const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
+  const [emphasizedDirectionsPlaceId, setEmphasizedDirectionsPlaceId] = useState<string | null>(
+    null,
+  );
+  const [directionsState, setDirectionsState] =
+    useState<DirectionsFromHereState>(IDLE_DIRECTIONS_STATE);
   const [isTripDetailOpen, setIsTripDetailOpen] = useState(false);
   const [isMapInspectHintVisible, setIsMapInspectHintVisible] = useState(false);
   const keyboardOffsetPx = useVisualViewportOffset();
@@ -51,11 +72,30 @@ function StopraMapShell(): JSX.Element {
     position: gpsPosition,
     requestLocation,
     clearLocation,
+    requestCurrentPosition,
+    cancelCurrentPosition,
   } = gps;
   const latestGpsPosition = useRef(gpsPosition);
   useEffect(() => {
     latestGpsPosition.current = gpsPosition;
   }, [gpsPosition]);
+
+  const selectedPlaceRef = useRef<SelectedPlace | null>(selectedPlace);
+  selectedPlaceRef.current = selectedPlace;
+
+  const directionsRequestIdRef = useRef(0);
+
+  const resetDirectionsFlow = useCallback(
+    (clearEmphasis = false): void => {
+      directionsRequestIdRef.current += 1;
+      cancelCurrentPosition();
+      setDirectionsState(IDLE_DIRECTIONS_STATE);
+      if (clearEmphasis) {
+        setEmphasizedDirectionsPlaceId(null);
+      }
+    },
+    [cancelCurrentPosition],
+  );
 
   const {
     isSupported: isSpeechSupported,
@@ -100,24 +140,29 @@ function StopraMapShell(): JSX.Element {
   } = usePlanTrip();
 
   const handleSelectUnifiedPlace = useCallback(
-    (place: SelectedPlace): void => {
+    (place: SelectedPlace, options?: PlaceSelectionOptions): void => {
+      resetDirectionsFlow();
+      setMapPickTarget(null);
       setFocusedStopId(null);
       setIsTripDetailOpen(false);
       setIsManualPanelOpen(false);
       setIsMapInspectHintVisible(false);
       dismissError();
+      setEmphasizedDirectionsPlaceId(options?.emphasizeDirectionsFromHere ? place.id : null);
       setSelectedPlace(place);
     },
-    [dismissError, setFocusedStopId, setIsManualPanelOpen],
+    [dismissError, resetDirectionsFlow, setFocusedStopId, setIsManualPanelOpen, setMapPickTarget],
   );
 
   const handlePlanRouteFromUnifiedSearch = useCallback(
     async (prompt: string): Promise<void> => {
+      resetDirectionsFlow(true);
+      setMapPickTarget(null);
       setSelectedPlace(null);
       setIsMapInspectHintVisible(false);
       await submitPrompt(prompt, latestGpsPosition.current);
     },
-    [submitPrompt],
+    [resetDirectionsFlow, setMapPickTarget, submitPrompt],
   );
 
   const unifiedSearch = useUnifiedSearch({
@@ -172,11 +217,20 @@ function StopraMapShell(): JSX.Element {
         cancelListening();
       }
       cancelPlanRequest();
+      resetDirectionsFlow(true);
+      setMapPickTarget(null);
       setPromptText(rawText);
       setIsMapInspectHintVisible(false);
       void submitUnifiedQuery(rawText);
     },
-    [cancelListening, cancelPlanRequest, setPromptText, submitUnifiedQuery],
+    [
+      cancelListening,
+      cancelPlanRequest,
+      resetDirectionsFlow,
+      setMapPickTarget,
+      setPromptText,
+      submitUnifiedQuery,
+    ],
   );
 
   const handleToggleSpeech = useCallback((): void => {
@@ -190,6 +244,7 @@ function StopraMapShell(): JSX.Element {
     }
     cancelPlanRequest();
     cancelUnifiedSearch();
+    resetDirectionsFlow();
     startListening((transcript) => {
       handleUnifiedSubmit(transcript, 'voice');
     });
@@ -198,6 +253,7 @@ function StopraMapShell(): JSX.Element {
     cancelPlanRequest,
     cancelUnifiedSearch,
     handleUnifiedSubmit,
+    resetDirectionsFlow,
     speechStatus,
     startListening,
     stopListening,
@@ -222,37 +278,50 @@ function StopraMapShell(): JSX.Element {
 
   const handlePickPlaceOnMap = useCallback((): void => {
     dismissUnifiedSearchPanel();
+    resetDirectionsFlow(true);
+    setMapPickTarget(null);
     setSelectedPlace(null);
     setIsTripDetailOpen(false);
     setIsManualPanelOpen(false);
     setIsMapInspectHintVisible(true);
-  }, [dismissUnifiedSearchPanel, setIsManualPanelOpen]);
+  }, [dismissUnifiedSearchPanel, resetDirectionsFlow, setIsManualPanelOpen, setMapPickTarget]);
 
   const handleToggleManualPanel = useCallback((): void => {
     const nextOpen = !isManualPanelOpen;
     setIsManualPanelOpen(nextOpen);
     if (nextOpen) {
       dismissUnifiedSearchPanel();
+      resetDirectionsFlow(true);
+      setMapPickTarget(null);
       setIsMapInspectHintVisible(false);
       setSelectedPlace(null);
       setIsTripDetailOpen(false);
     }
-  }, [dismissUnifiedSearchPanel, isManualPanelOpen, setIsManualPanelOpen]);
+  }, [
+    dismissUnifiedSearchPanel,
+    isManualPanelOpen,
+    resetDirectionsFlow,
+    setIsManualPanelOpen,
+    setMapPickTarget,
+  ]);
 
   const handleOpenManualPanel = useCallback((): void => {
     dismissUnifiedSearchPanel();
+    resetDirectionsFlow(true);
+    setMapPickTarget(null);
     setIsMapInspectHintVisible(false);
     setSelectedPlace(null);
     setIsTripDetailOpen(false);
     setIsManualPanelOpen(true);
-  }, [dismissUnifiedSearchPanel, setIsManualPanelOpen]);
+  }, [dismissUnifiedSearchPanel, resetDirectionsFlow, setIsManualPanelOpen, setMapPickTarget]);
 
   const handleStartMapPick = useCallback(
     (target: MapPickTarget): void => {
+      resetDirectionsFlow(true);
       setSelectedPlace(null);
       setMapPickTarget(target);
     },
-    [setMapPickTarget],
+    [resetDirectionsFlow, setMapPickTarget],
   );
 
   const handleAddGpsStartStop = useCallback((): void => {
@@ -276,9 +345,103 @@ function StopraMapShell(): JSX.Element {
     [addDraftStopFromCandidate],
   );
 
+  const handleDirectionsFromCurrentLocation = useCallback(async (): Promise<void> => {
+    const targetPlace = selectedPlaceRef.current;
+    if (!targetPlace || !hasValidCoordinates(targetPlace.lat, targetPlace.lng)) {
+      return;
+    }
+
+    const requestId = directionsRequestIdRef.current + 1;
+    directionsRequestIdRef.current = requestId;
+    setDirectionsState({
+      status: 'locating',
+      placeId: targetPlace.id,
+      errorMessage: null,
+    });
+
+    const outcome = await requestCurrentPosition();
+    if (
+      requestId !== directionsRequestIdRef.current ||
+      selectedPlaceRef.current?.id !== targetPlace.id
+    ) {
+      return;
+    }
+
+    if (outcome.status === 'cancelled') {
+      setDirectionsState(IDLE_DIRECTIONS_STATE);
+      return;
+    }
+
+    if (outcome.status === 'error') {
+      setDirectionsState({
+        status: 'error',
+        placeId: targetPlace.id,
+        errorMessage: outcome.message,
+      });
+      return;
+    }
+
+    if (!hasValidCoordinates(outcome.position.lat, outcome.position.lng)) {
+      setDirectionsState({
+        status: 'error',
+        placeId: targetPlace.id,
+        errorMessage:
+          'Thiết bị trả về tọa độ GPS không hợp lệ. Vui lòng thử lại hoặc chọn điểm xuất phát trên bản đồ.',
+      });
+      return;
+    }
+
+    const explicitStops = buildDirectionsStops(outcome.position, targetPlace, 'gps');
+    setDirectionsState(IDLE_DIRECTIONS_STATE);
+    setEmphasizedDirectionsPlaceId(null);
+    setSelectedPlace(null);
+    dismissUnifiedSearchPanel();
+    cancelListening();
+    await submitDraftStops(explicitStops);
+  }, [cancelListening, dismissUnifiedSearchPanel, requestCurrentPosition, submitDraftStops]);
+
+  const handleCancelDirectionsGps = useCallback((): void => {
+    resetDirectionsFlow();
+  }, [resetDirectionsFlow]);
+
+  const handlePickDirectionsOriginOnMap = useCallback((): void => {
+    const targetPlace = selectedPlaceRef.current;
+    if (!targetPlace || !hasValidCoordinates(targetPlace.lat, targetPlace.lng)) {
+      return;
+    }
+    directionsRequestIdRef.current += 1;
+    cancelCurrentPosition();
+    setMapPickTarget({
+      kind: 'directions_origin',
+      destination: targetPlace,
+    });
+  }, [cancelCurrentPosition, setMapPickTarget]);
+
   const handleMapPick = useCallback(
     (lat: number, lng: number): void => {
       if (!mapPickTarget) {
+        return;
+      }
+      if (mapPickTarget.kind === 'directions_origin') {
+        if (!hasValidCoordinates(lat, lng)) {
+          return;
+        }
+        const destination = mapPickTarget.destination;
+        setMapPickTarget(null);
+        resetDirectionsFlow(true);
+        setSelectedPlace(null);
+        dismissUnifiedSearchPanel();
+        cancelListening();
+        const explicitStops = buildDirectionsStops(
+          {
+            lat,
+            lng,
+            label: `Điểm xuất phát (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+          },
+          destination,
+          'map_pin',
+        );
+        void submitDraftStops(explicitStops);
         return;
       }
       if (mapPickTarget.kind === 'unresolved') {
@@ -304,10 +467,14 @@ function StopraMapShell(): JSX.Element {
     },
     [
       addDraftStopFromMap,
+      cancelListening,
+      dismissUnifiedSearchPanel,
       mapPickTarget,
+      resetDirectionsFlow,
       resolveUnresolvedWithCoords,
       setIsManualPanelOpen,
       setMapPickTarget,
+      submitDraftStops,
       tripResponse,
     ],
   );
@@ -318,12 +485,13 @@ function StopraMapShell(): JSX.Element {
         return;
       }
       dismissUnifiedSearchPanel();
+      resetDirectionsFlow(true);
       setIsMapInspectHintVisible(false);
       setFocusedStopId(null);
       setIsTripDetailOpen(false);
       setSelectedPlace(place);
     },
-    [dismissUnifiedSearchPanel, mapPickTarget, setFocusedStopId],
+    [dismissUnifiedSearchPanel, mapPickTarget, resetDirectionsFlow, setFocusedStopId],
   );
 
   const handleSelectMarker = useCallback(
@@ -332,6 +500,7 @@ function StopraMapShell(): JSX.Element {
         return;
       }
       dismissUnifiedSearchPanel();
+      resetDirectionsFlow(true);
       setIsMapInspectHintVisible(false);
       setFocusedStopId(stopId);
       const marker = mapMarkers.find((item) => item.id === stopId);
@@ -340,20 +509,22 @@ function StopraMapShell(): JSX.Element {
         setSelectedPlace(createSelectedPlaceFromStopMarker(marker));
       }
     },
-    [dismissUnifiedSearchPanel, mapMarkers, mapPickTarget, setFocusedStopId],
+    [dismissUnifiedSearchPanel, mapMarkers, mapPickTarget, resetDirectionsFlow, setFocusedStopId],
   );
 
   const handleClosePlaceCard = useCallback((): void => {
+    resetDirectionsFlow(true);
     if (selectedPlace?.origin === 'route_stop') {
       setFocusedStopId(null);
     }
     setSelectedPlace(null);
-  }, [selectedPlace, setFocusedStopId]);
+  }, [resetDirectionsFlow, selectedPlace, setFocusedStopId]);
 
   const handleOpenTripDetail = useCallback((): void => {
+    resetDirectionsFlow(true);
     setSelectedPlace(null);
     setIsTripDetailOpen(true);
-  }, []);
+  }, [resetDirectionsFlow]);
 
   const handleResolveWithCandidate = useCallback(
     (unresolved: UnresolvedStopInfo, candidate: PlaceCandidate): void => {
@@ -395,6 +566,91 @@ function StopraMapShell(): JSX.Element {
   const hasActiveSearchPanel = searchPanel.kind !== 'idle';
   const showPlaceCard =
     selectedPlace !== null && !mapPickTarget && !isManualPanelOpen && !hasActiveSearchPanel;
+  const canPlanDirectionsFromPlace =
+    selectedPlace !== null && hasValidCoordinates(selectedPlace.lat, selectedPlace.lng);
+  const isDirectionsLocating =
+    selectedPlace !== null &&
+    directionsState.status === 'locating' &&
+    directionsState.placeId === selectedPlace.id;
+  const isDirectionsError =
+    selectedPlace !== null &&
+    directionsState.status === 'error' &&
+    directionsState.placeId === selectedPlace.id;
+  const isDirectionsEmphasized =
+    selectedPlace !== null && emphasizedDirectionsPlaceId === selectedPlace.id;
+
+  const placeCardNotice = !canPlanDirectionsFromPlace ? null : isDirectionsLocating ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-center justify-between gap-2 rounded-xl border border-brand-border bg-brand-soft px-3 py-2 text-body text-brand"
+    >
+      <p className="min-w-0 font-medium">Đang lấy vị trí GPS hiện tại...</p>
+      <button
+        type="button"
+        onClick={handleCancelDirectionsGps}
+        className="min-h-11 shrink-0 rounded-lg border border-brand-border bg-surface px-3 text-body font-semibold text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+      >
+        Hủy
+      </button>
+    </div>
+  ) : isDirectionsError ? (
+    <div
+      role="alert"
+      aria-label="Lỗi định vị GPS"
+      className="space-y-2 rounded-xl border border-danger-border bg-danger-soft p-3 text-body text-danger"
+    >
+      <div>
+        <p className="font-semibold text-danger">{directionsState.errorMessage}</p>
+        <p className="mt-0.5 text-danger">
+          Đích đến vẫn được giữ nguyên. Bạn có thể thử lại GPS hoặc chọn điểm xuất phát trên bản đồ.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => void handleDirectionsFromCurrentLocation()}
+          className="min-h-11 rounded-lg bg-danger px-3 text-body font-semibold text-white transition hover:bg-danger-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+        >
+          Thử lại GPS
+        </button>
+        <button
+          type="button"
+          onClick={handlePickDirectionsOriginOnMap}
+          className="min-h-11 rounded-lg border border-danger-border bg-surface px-3 text-body font-semibold text-danger transition hover:bg-danger-soft-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+        >
+          Chọn điểm xuất phát trên bản đồ
+        </button>
+      </div>
+    </div>
+  ) : isDirectionsEmphasized ? (
+    <p
+      role="status"
+      aria-live="polite"
+      className="rounded-xl border border-brand-border bg-brand-soft px-3 py-2 text-body font-medium text-brand"
+    >
+      Nhấn nút bên dưới để lấy vị trí hiện tại làm điểm xuất phát.
+    </p>
+  ) : null;
+
+  const placeCardActions =
+    canPlanDirectionsFromPlace && !isDirectionsError ? (
+      <button
+        type="button"
+        onClick={() => void handleDirectionsFromCurrentLocation()}
+        disabled={isDirectionsLocating}
+        data-emphasized={isDirectionsEmphasized ? 'true' : 'false'}
+        className={cn(
+          'min-h-11 flex-1 basis-[200px] rounded-xl px-3.5 py-2 text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60',
+          isDirectionsEmphasized
+            ? 'bg-brand text-white shadow-sm hover:bg-brand-hover'
+            : 'border border-brand-border bg-brand-soft text-brand hover:bg-surface-hover',
+        )}
+      >
+        Chỉ đường từ vị trí hiện tại
+      </button>
+    ) : null;
+
   const showTripSheet =
     !mapPickTarget &&
     ((!showPlaceCard && !hasActiveSearchPanel) ||
@@ -485,7 +741,12 @@ function StopraMapShell(): JSX.Element {
         className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col justify-end gap-2 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:left-4 md:right-auto md:w-[424px] md:px-0 md:pb-4"
       >
         {showPlaceCard ? (
-          <PlaceCard place={selectedPlace} onClose={handleClosePlaceCard} />
+          <PlaceCard
+            place={selectedPlace}
+            onClose={handleClosePlaceCard}
+            notice={placeCardNotice}
+            actions={placeCardActions}
+          />
         ) : null}
 
         {showTripSheet ? (
@@ -513,6 +774,7 @@ function StopraMapShell(): JSX.Element {
             onSubmitDraftStops={() => {
               cancelListening();
               dismissUnifiedSearchPanel();
+              resetDirectionsFlow(true);
               setIsMapInspectHintVisible(false);
               setSelectedPlace(null);
               void submitDraftStops();
@@ -523,6 +785,8 @@ function StopraMapShell(): JSX.Element {
             onClearTrip={() => {
               cancelListening();
               dismissUnifiedSearchPanel();
+              resetDirectionsFlow(true);
+              setMapPickTarget(null);
               setIsMapInspectHintVisible(false);
               setSelectedPlace(null);
               setIsTripDetailOpen(false);

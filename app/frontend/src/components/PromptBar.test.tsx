@@ -15,6 +15,8 @@ function createGpsMock(overrides: Partial<UseGeolocationResult> = {}): UseGeoloc
     error: null,
     requestLocation: vi.fn().mockResolvedValue(null),
     clearLocation: vi.fn(),
+    requestCurrentPosition: vi.fn().mockResolvedValue({ status: 'cancelled' }),
+    cancelCurrentPosition: vi.fn(),
     trackedPosition: null,
     trackingStatus: 'off',
     trackingError: null,

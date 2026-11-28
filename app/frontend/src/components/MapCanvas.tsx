@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { cn } from '../lib/cn';
 import { HCMC_CENTER_LNGLAT } from '../lib/format';
-import { extractPlaceFromMapClick } from '../lib/mapPlace';
+import { extractPlaceFromMapClick, hasValidCoordinates } from '../lib/mapPlace';
 import type { MapRenderedFeatureLike } from '../lib/mapPlace';
 import type {
   CoordinateInput,
@@ -385,7 +385,11 @@ export function MapCanvas({
     selectedPlaceMarkerRef.current?.remove();
     selectedPlaceMarkerRef.current = null;
 
-    if (!selectedPlace || selectedPlace.origin === 'route_stop') {
+    if (
+      !selectedPlace ||
+      selectedPlace.origin === 'route_stop' ||
+      !hasValidCoordinates(selectedPlace.lat, selectedPlace.lng)
+    ) {
       return;
     }
 
@@ -399,7 +403,7 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !selectedPlace) {
+    if (!map || !selectedPlace || !hasValidCoordinates(selectedPlace.lat, selectedPlace.lng)) {
       return;
     }
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
@@ -520,13 +524,19 @@ export function MapCanvas({
       {mapPickTarget ? (
         <div className="absolute inset-x-3 top-3 z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-brand-border bg-surface px-4 py-2.5 text-body text-ink shadow-lg backdrop-blur md:left-[448px] md:right-6">
           <div className="min-w-0">
-            <p className="font-semibold text-brand">Chạm vào bản đồ để chọn vị trí</p>
+            <p className="font-semibold text-brand">
+              {mapPickTarget.kind === 'directions_origin'
+                ? 'Chạm vào bản đồ để chọn điểm xuất phát'
+                : 'Chạm vào bản đồ để chọn vị trí'}
+            </p>
             <p className="truncate text-body text-muted">
-              {mapPickTarget.kind === 'unresolved'
-                ? `Đang chọn cho: ${mapPickTarget.labelHint}`
-                : mapPickTarget.kind === 'start'
-                  ? 'Chọn điểm xuất phát mới'
-                  : 'Thêm một điểm dừng mới'}
+              {mapPickTarget.kind === 'directions_origin'
+                ? `Điểm đến: ${mapPickTarget.destination.name}`
+                : mapPickTarget.kind === 'unresolved'
+                  ? `Đang chọn cho: ${mapPickTarget.labelHint}`
+                  : mapPickTarget.kind === 'start'
+                    ? 'Chọn điểm xuất phát mới'
+                    : 'Thêm một điểm dừng mới'}
             </p>
           </div>
           <button

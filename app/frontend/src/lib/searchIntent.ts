@@ -174,13 +174,25 @@ const ADMINISTRATIVE_SEGMENT_PATTERN =
 const EXPLICIT_DIRECTIONS_PREFIX_PATTERN =
   /^(?:chi duong|dan duong|tim duong|duong di|lap lo trinh|toi uu lo trinh|len lo trinh|tao lo trinh|directions|navigate|route)\b/;
 
-const DIRECTIONS_FROM_HERE_PATTERN =
-  /\b(?:tu day|tu vi tri hien tai|tu cho nay|from here|from my location|from current location)\b/;
-
 const ROUTE_ORIGIN_DEST_PATTERN =
-  /(?:^|\b(?:xuat phat|bat dau|khoi hanh|di|chay|lo trinh|duong di|chi duong|dan duong)\s+)tu\s+.+?\s+(?:den|toi|ve|qua|ghe|ra|sang)\s+\S+/;
+  /(?:^|\b(?:xuat phat|bat dau|khoi hanh|di|chay|lo trinh|duong di|duong|chi duong|dan duong|tim duong)\s+)tu\s+.+?\s+(?:den|toi|ve|qua|ghe|ra|sang)\s+\S+/;
 
 const ENGLISH_ORIGIN_DEST_PATTERN = /\bfrom\s+.+?\s+to\s+\S+/;
+
+const FROM_HERE_PHRASES: readonly (readonly string[])[] = [
+  ['tu', 'vi', 'tri', 'hien', 'tai'],
+  ['tu', 'vi', 'tri', 'cua', 'toi'],
+  ['tu', 'cho', 'nay'],
+  ['tu', 'day'],
+  ['from', 'my', 'current', 'location'],
+  ['from', 'current', 'location'],
+  ['from', 'my', 'location'],
+  ['from', 'here'],
+];
+
+const DESTINATION_PREPOSITIONS = new Set(['den', 'toi', 've', 'ra', 'sang', 'to']);
+
+const MULTI_STOP_DESTINATION_CONNECTOR_PATTERN = /\b(?:roi|sau do)\b/;
 
 const MULTI_STOP_SEQUENCE_PATTERN =
   /\b(?:roi den|roi toi|roi ve|roi ghe|roi qua|roi quay lai|roi quay ve|sau do den|sau do toi|sau do ghe|sau do qua|sau do ve|cuoi cung ve|cuoi cung den|cuoi cung toi|quay lai diem xuat phat|quay ve diem xuat phat)\b/;
@@ -286,17 +298,63 @@ function stripLeadingPrefix(
   };
 }
 
-function extractDirectionsDestinationHint(cleaned: string, normalized: string): string | undefined {
-  const match = normalized.match(/\b(?:den|toi|ve|to)\s+(.+)$/);
-  if (!match || !match[1]) {
+function isSingleDestinationCandidate(destination: string): boolean {
+  if (!destination) {
+    return false;
+  }
+  const normalizedDest = normalizeIntentText(destination);
+  if (
+    !normalizedDest ||
+    SELF_REFERENTIAL_LANDMARKS.has(normalizedDest) ||
+    hasArrowSeparatedStops(destination) ||
+    MULTI_STOP_SEQUENCE_PATTERN.test(normalizedDest) ||
+    VISIT_AND_CONTINUE_PATTERN.test(normalizedDest) ||
+    MULTI_STOP_DESTINATION_CONNECTOR_PATTERN.test(normalizedDest) ||
+    looksLikeMultipleAmbiguousSegments(destination)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function extractDirectionsFromHereDestination(cleaned: string): string | undefined {
+  const { rawWords, normWords } = tokenizeWords(cleaned);
+  if (normWords.length < 3) {
     return undefined;
   }
-  const destWordCount = match[1].trim().split(/\s+/).length;
-  const rawWords = cleaned.split(/\s+/).filter(Boolean);
-  if (destWordCount <= 0 || destWordCount >= rawWords.length) {
+
+  let fromStart = -1;
+  let fromLen = 0;
+  for (let i = 0; i < normWords.length; i += 1) {
+    const matchedLen = matchPrefixWords(normWords, i, FROM_HERE_PHRASES);
+    if (matchedLen > 0) {
+      fromStart = i;
+      fromLen = matchedLen;
+      break;
+    }
+  }
+
+  if (fromStart === -1) {
     return undefined;
   }
-  return cleanQueryText(rawWords.slice(rawWords.length - destWordCount).join(' '));
+
+  const afterFrom = fromStart + fromLen;
+  if (afterFrom < normWords.length && DESTINATION_PREPOSITIONS.has(normWords[afterFrom])) {
+    const candidate = cleanQueryText(rawWords.slice(afterFrom + 1).join(' '));
+    return isSingleDestinationCandidate(candidate) ? candidate : undefined;
+  }
+
+  // Handle trailing origin phrases such as "Chỉ đường đến Landmark 81 từ đây".
+  if (afterFrom === normWords.length) {
+    for (let i = 0; i < fromStart; i += 1) {
+      if (DESTINATION_PREPOSITIONS.has(normWords[i]) && i + 1 < fromStart) {
+        const candidate = cleanQueryText(rawWords.slice(i + 1, fromStart).join(' '));
+        return isSingleDestinationCandidate(candidate) ? candidate : undefined;
+      }
+    }
+  }
+
+  return undefined;
 }
 
 export function extractCategoryNearLandmark(
@@ -395,20 +453,29 @@ export function classifySearchIntent(
 
   const normalized = normalizeIntentText(cleaned);
 
+  const isMultiStopPrompt =
+    hasArrowSeparatedStops(cleaned) ||
+    MULTI_STOP_SEQUENCE_PATTERN.test(normalized) ||
+    VISIT_AND_CONTINUE_PATTERN.test(normalized);
+
+  const directionsFromHereDestination = !isMultiStopPrompt
+    ? extractDirectionsFromHereDestination(cleaned)
+    : undefined;
+
   const isDirectionsFromHere =
-    EXPLICIT_DIRECTIONS_PREFIX_PATTERN.test(normalized) &&
-    DIRECTIONS_FROM_HERE_PATTERN.test(normalized);
+    directionsFromHereDestination !== undefined &&
+    (EXPLICIT_DIRECTIONS_PREFIX_PATTERN.test(normalized) ||
+      ROUTE_ORIGIN_DEST_PATTERN.test(normalized) ||
+      ENGLISH_ORIGIN_DEST_PATTERN.test(normalized));
 
   const isFollowUpAddStop =
     Boolean(context.hasActiveRoute) && FOLLOW_UP_ADD_STOP_PATTERN.test(normalized);
 
   if (
-    hasArrowSeparatedStops(cleaned) ||
+    isMultiStopPrompt ||
     EXPLICIT_DIRECTIONS_PREFIX_PATTERN.test(normalized) ||
     ROUTE_ORIGIN_DEST_PATTERN.test(normalized) ||
-    ENGLISH_ORIGIN_DEST_PATTERN.test(normalized) ||
-    MULTI_STOP_SEQUENCE_PATTERN.test(normalized) ||
-    VISIT_AND_CONTINUE_PATTERN.test(normalized)
+    ENGLISH_ORIGIN_DEST_PATTERN.test(normalized)
   ) {
     const extensionHint: SearchIntentExtensionHint | undefined = isDirectionsFromHere
       ? 'directions_from_here'
@@ -421,9 +488,7 @@ export function classifySearchIntent(
       prompt: trimmed,
       rawInput,
       ...(extensionHint ? { extensionHint } : {}),
-      ...(isDirectionsFromHere
-        ? { destinationHint: extractDirectionsDestinationHint(cleaned, normalized) }
-        : {}),
+      ...(isDirectionsFromHere ? { destinationHint: directionsFromHereDestination } : {}),
     };
   }
 
