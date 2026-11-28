@@ -50,12 +50,78 @@ export function formatConfidencePercent(confidence: number | null): string | nul
   return `${Math.round(confidence * 100)}%`;
 }
 
+export function formatCoordinates(lat: number, lng: number): string {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return '';
+  }
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
+const PLACE_CATEGORY_LABELS: Record<string, string> = {
+  cafe: 'Quán cà phê',
+  coffee: 'Quán cà phê',
+  restaurant: 'Nhà hàng',
+  fast_food: 'Đồ ăn nhanh',
+  food_court: 'Khu ẩm thực',
+  bar: 'Quán bar',
+  pub: 'Quán pub',
+  hospital: 'Bệnh viện',
+  clinic: 'Phòng khám',
+  pharmacy: 'Nhà thuốc',
+  park: 'Công viên',
+  garden: 'Vườn',
+  museum: 'Bảo tàng',
+  gallery: 'Phòng trưng bày',
+  attraction: 'Điểm tham quan',
+  monument: 'Di tích',
+  hotel: 'Khách sạn',
+  hostel: 'Nhà nghỉ',
+  school: 'Trường học',
+  college: 'Cao đẳng',
+  university: 'Đại học',
+  fuel: 'Trạm xăng',
+  bank: 'Ngân hàng',
+  atm: 'ATM',
+  supermarket: 'Siêu thị',
+  convenience: 'Cửa hàng tiện lợi',
+  mall: 'Trung tâm thương mại',
+  marketplace: 'Chợ',
+  cinema: 'Rạp chiếu phim',
+  theatre: 'Nhà hát',
+  library: 'Thư viện',
+  post_office: 'Bưu điện',
+  bus_stop: 'Trạm xe buýt',
+  station: 'Nhà ga',
+  ferry_terminal: 'Bến phà',
+  place_of_worship: 'Cơ sở tôn giáo',
+  building: 'Công trình',
+  neighbourhood: 'Khu dân cư',
+  suburb: 'Phường / Khu vực',
+  quarter: 'Khu vực',
+};
+
+export function formatPlaceCategoryLabel(category: string | null): string | null {
+  if (!category) {
+    return null;
+  }
+  const normalized = category.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized in PLACE_CATEGORY_LABELS) {
+    return PLACE_CATEGORY_LABELS[normalized];
+  }
+  return normalized.replace(/[_-]+/g, ' ');
+}
+
 export function formatSourceLabel(source: string | null): string {
   switch (source) {
     case 'gps':
       return 'GPS';
     case 'map_pin':
       return 'Ghim bản đồ';
+    case 'map_feature':
+      return 'Bản đồ';
     case 'postgis_direct':
       return 'PostGIS';
     case 'postgis_street_fallback':

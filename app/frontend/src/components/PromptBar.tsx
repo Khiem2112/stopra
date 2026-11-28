@@ -1,10 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { JSX } from 'react';
 import { cn } from '../lib/cn';
 import { SAMPLE_PROMPTS } from '../lib/format';
-import type { GeolocationStatus } from '../hooks/useGeolocation';
+import type { UseGeolocationResult } from '../hooks/useGeolocation';
 import type { LoadingStage, TripUiStatus } from '../hooks/usePlanTrip';
 import type { SpeechStatus } from '../hooks/useSpeechPrompt';
-import type { CoordinateInput, HealthStatus } from '../types/trip';
+import type { HealthStatus } from '../types/trip';
+import { GpsTrackingControls } from './GpsTrackingControls';
+import { CloseIcon, MenuIcon, MicIcon, SendIcon, StopIcon } from './Icons';
 
 type PromptBarProps = {
   promptText: string;
@@ -12,10 +15,9 @@ type PromptBarProps = {
   onSubmitPrompt: (overridePrompt?: string) => void;
   uiStatus: TripUiStatus;
   loadingStage: LoadingStage;
-  gpsPosition: CoordinateInput | null;
-  gpsStatus: GeolocationStatus;
-  gpsError: string | null;
+  gps: UseGeolocationResult;
   onToggleGps: () => void;
+  onRecenterGps: () => void;
   isSpeechSupported: boolean;
   speechStatus: SpeechStatus;
   speechError: string | null;
@@ -24,8 +26,9 @@ type PromptBarProps = {
   isManualPanelOpen: boolean;
   onToggleManualPanel: () => void;
   healthStatus: HealthStatus | null;
-  showSamplePrompts: boolean;
 };
+
+const FOCUSABLE_MENU_SELECTOR = 'button:not(:disabled), a[href]';
 
 export function PromptBar({
   promptText,
@@ -33,10 +36,9 @@ export function PromptBar({
   onSubmitPrompt,
   uiStatus,
   loadingStage,
-  gpsPosition,
-  gpsStatus,
-  gpsError,
+  gps,
   onToggleGps,
+  onRecenterGps,
   isSpeechSupported,
   speechStatus,
   speechError,
@@ -45,172 +47,302 @@ export function PromptBar({
   isManualPanelOpen,
   onToggleManualPanel,
   healthStatus,
-  showSamplePrompts,
-}: PromptBarProps) {
+}: PromptBarProps): JSX.Element {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuId = useId();
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+
   const isLoading = uiStatus === 'loading';
-  const showButtonSpinner = isLoading && loadingStage !== 'silent';
-  const isListening = speechStatus === 'recording';
-  const speechLabel = {
+  const hasPromptContent = promptText.trim().length > 0;
+  const isRecording = speechStatus === 'recording';
+  const isRequestingMic = speechStatus === 'requesting';
+  const isSpeechActive = isRecording || isRequestingMic;
+
+  const speechAriaLabel = {
     idle: useBrowserFallback ? 'Dùng nhận dạng trình duyệt' : 'Giọng nói',
     requesting: 'Hủy mở micro',
     recording: 'Dừng nghe',
     transcribing: 'Nói lại',
   }[speechStatus];
 
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-      if (event.key === 'Enter' && !event.shiftKey) {
-        event.preventDefault();
-        onSubmitPrompt();
+  const speechStatusText =
+    speechStatus === 'requesting'
+      ? 'Đang mở micro...'
+      : speechStatus === 'recording'
+        ? 'Đang nghe... Nhấn nút micro để dừng ghi âm.'
+        : speechStatus === 'transcribing'
+          ? 'Đang nhận dạng giọng nói...'
+          : null;
+
+  const closeMenu = useCallback((restoreFocus: boolean): void => {
+    setIsMenuOpen(false);
+    if (restoreFocus) {
+      menuButtonRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMenuOpen) {
+      return;
+    }
+
+    const firstFocusable = menuRef.current?.querySelector<HTMLElement>(FOCUSABLE_MENU_SELECTOR);
+    firstFocusable?.focus();
+
+    const handleOutsideEvent = (event: MouseEvent | TouchEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && !wrapperRef.current?.contains(target)) {
+        setIsMenuOpen(false);
       }
+    };
+
+    const handleDocumentKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu(true);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideEvent);
+    document.addEventListener('touchstart', handleOutsideEvent);
+    document.addEventListener('keydown', handleDocumentKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideEvent);
+      document.removeEventListener('touchstart', handleOutsideEvent);
+      document.removeEventListener('keydown', handleDocumentKeyDown);
+    };
+  }, [closeMenu, isMenuOpen]);
+
+  const handleMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>): void => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
+        return;
+      }
+      const focusable = Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_MENU_SELECTOR) ?? [],
+      );
+      if (focusable.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      const currentIndex = focusable.findIndex((item) => item === document.activeElement);
+      const nextIndex =
+        event.key === 'ArrowDown'
+          ? (currentIndex + 1) % focusable.length
+          : (currentIndex - 1 + focusable.length) % focusable.length;
+      focusable[nextIndex]?.focus();
     },
-    [onSubmitPrompt],
+    [],
   );
 
   const handleFormSubmit = useCallback(
     (event: React.FormEvent<HTMLFormElement>): void => {
       event.preventDefault();
+      if (!promptText.trim() || isLoading) {
+        return;
+      }
       onSubmitPrompt();
+    },
+    [isLoading, onSubmitPrompt, promptText],
+  );
+
+  const handleToggleMenu = useCallback((): void => {
+    setIsMenuOpen((prev) => !prev);
+  }, []);
+
+  const handleOpenManualFromMenu = useCallback((): void => {
+    setIsMenuOpen(false);
+    onToggleManualPanel();
+  }, [onToggleManualPanel]);
+
+  const handleRecenterFromMenu = useCallback((): void => {
+    onRecenterGps();
+    setIsMenuOpen(false);
+  }, [onRecenterGps]);
+
+  const handleSelectSamplePrompt = useCallback(
+    (samplePrompt: string): void => {
+      setIsMenuOpen(false);
+      onSubmitPrompt(samplePrompt);
     },
     [onSubmitPrompt],
   );
 
   const osrmDown = healthStatus?.components?.osrm === 'down';
+  const showVoiceFeedback = Boolean(speechStatusText || speechError);
+  const showGpsErrorInline = Boolean(gps.error && !isMenuOpen);
+  const showLoadingHint = isLoading && loadingStage !== 'silent';
 
   return (
-    <section
-      aria-label="Thanh nhập hành trình"
-      className="rounded-2xl border border-line bg-surface p-3 shadow-lg backdrop-blur"
-    >
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-6 items-center rounded-md bg-brand-soft px-2 text-body font-bold tracking-wide text-brand">
-            STOPRA
-          </span>
-          <span className="text-body font-medium text-muted">TP. Hồ Chí Minh</span>
-        </div>
+    <div ref={wrapperRef} className="pointer-events-auto relative">
+      {isMenuOpen ? (
+        <div
+          id={menuId}
+          ref={menuRef}
+          role="dialog"
+          aria-label="Menu tùy chọn"
+          onKeyDown={handleMenuKeyDown}
+          className="mb-2 max-h-[68dvh] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-3 shadow-xl backdrop-blur"
+        >
+          <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-line pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex h-6 items-center rounded-md bg-brand-soft px-2 text-body font-bold tracking-wide text-brand">
+                STOPRA
+              </span>
+              <span className="text-body font-medium text-muted">Tùy chọn</span>
+              {osrmDown ? (
+                <span className="rounded-md border border-warning-border bg-warning-soft px-2 py-0.5 text-body font-medium text-warning">
+                  OSRM tạm gián đoạn
+                </span>
+              ) : null}
+            </div>
 
-        <div className="flex items-center gap-1.5">
-          {osrmDown ? (
-            <span className="rounded-md border border-warning-border bg-warning-soft px-2 py-0.5 text-body font-medium text-warning">
-              OSRM tạm gián đoạn
-            </span>
-          ) : healthStatus ? (
-            <span className="rounded-md border border-brand-border bg-brand-soft px-2 py-0.5 text-body font-medium text-brand">
-              Sẵn sàng
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      <form onSubmit={handleFormSubmit} className="space-y-2.5">
-        <textarea
-          rows={3}
-          value={promptText}
-          onChange={(event) => onPromptChange(event.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Ví dụ: Đi từ Chợ Bến Thành, ghé quán cà phê gần Nhà thờ Đức Bà rồi về Landmark 81"
-          aria-label="Mô tả các điểm dừng của bạn"
-          className="min-h-[54px] w-full resize-none rounded-xl border border-line bg-surface-muted px-3 py-2 text-body leading-normal text-ink placeholder:text-muted focus-visible:border-brand-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={onToggleGps}
-              disabled={gpsStatus === 'locating'}
-              aria-pressed={gpsPosition !== null}
-              className={cn(
-                'min-h-11 rounded-lg border px-3 text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60',
-                gpsPosition
-                  ? 'border-brand-border bg-brand-soft text-brand hover:bg-surface-hover'
-                  : 'border-line bg-surface-soft text-ink hover:bg-surface-hover',
-              )}
+              onClick={() => closeMenu(true)}
+              aria-label="Đóng tùy chọn"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
             >
-              {gpsStatus === 'locating'
-                ? 'Đang định vị...'
-                : gpsPosition
-                  ? 'GPS: Đã bật'
-                  : 'GPS'}
+              <CloseIcon />
             </button>
+          </div>
 
-            {isSpeechSupported ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
                 type="button"
-                onClick={onToggleSpeech}
-                aria-pressed={isListening}
+                onClick={handleOpenManualFromMenu}
+                aria-pressed={isManualPanelOpen}
                 className={cn(
-                  'min-h-11 rounded-lg border px-3 text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
-                  isListening
-                    ? 'border-danger-border bg-danger-soft text-danger hover:bg-danger-soft-hover'
-                    : 'border-line bg-surface-soft text-ink hover:bg-surface-hover',
+                  'min-h-11 w-full rounded-xl border px-3 text-left text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
+                  isManualPanelOpen
+                    ? 'border-brand-border bg-brand-soft text-brand hover:bg-surface-hover'
+                    : 'border-line bg-surface-muted text-ink hover:bg-surface-hover',
                 )}
               >
-                {speechLabel}
+                {isManualPanelOpen ? 'Đóng tìm điểm thủ công' : 'Tìm điểm thủ công'}
               </button>
-            ) : null}
 
+              <a
+                href="/day"
+                className="flex min-h-11 w-full items-center rounded-xl border border-line bg-surface-muted px-3 text-body font-semibold text-brand transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+              >
+                Du lịch một ngày và lịch sử
+              </a>
+            </div>
+
+            <GpsTrackingControls
+              gps={gps}
+              onRecenter={handleRecenterFromMenu}
+              onToggleOneShotGps={onToggleGps}
+              compact
+            />
+
+            <section aria-label="Gợi ý chuyến đi" className="border-t border-line pt-2.5">
+              <h2 className="mb-1.5 text-body font-semibold text-muted">Gợi ý chuyến đi</h2>
+              <div className="flex flex-col gap-1.5">
+                {SAMPLE_PROMPTS.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => handleSelectSamplePrompt(sample.prompt)}
+                    disabled={isLoading}
+                    className="min-h-11 w-full rounded-xl border border-line bg-surface-muted px-3 py-2 text-left text-body text-ink transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {sample.title}
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : null}
+
+      <section
+        aria-label="Thanh nhập hành trình"
+        className="rounded-2xl border border-line bg-surface p-2 shadow-lg backdrop-blur"
+      >
+        {showVoiceFeedback || showGpsErrorInline || showLoadingHint ? (
+          <div className="mb-1.5 space-y-1 px-1.5" role="status" aria-live="polite">
+            {speechStatusText ? (
+              <p className={cn('text-body font-medium', isRecording ? 'text-danger' : 'text-brand')}>
+                {speechStatusText}
+              </p>
+            ) : null}
+            {speechError ? <p className="text-body text-warning">{speechError}</p> : null}
+            {showGpsErrorInline ? <p className="text-body text-warning">{gps.error}</p> : null}
+            {showLoadingHint ? (
+              <p className="text-body text-muted">
+                {loadingStage === 'parsing'
+                  ? 'Đang phân tích điểm dừng...'
+                  : 'Đang tối ưu lộ trình...'}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <form onSubmit={handleFormSubmit} className="flex items-center gap-1.5">
+          <button
+            ref={menuButtonRef}
+            type="button"
+            onClick={handleToggleMenu}
+            aria-label="Tùy chọn"
+            aria-expanded={isMenuOpen}
+            aria-haspopup="dialog"
+            aria-controls={menuId}
+            className={cn(
+              'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
+              isMenuOpen
+                ? 'border-brand-border bg-brand-soft text-brand'
+                : 'border-line bg-surface-muted text-ink hover:bg-surface-hover',
+            )}
+          >
+            <MenuIcon />
+          </button>
+
+          <input
+            type="text"
+            value={promptText}
+            onChange={(event) => onPromptChange(event.target.value)}
+            placeholder="Bạn muốn đi đâu?"
+            aria-label="Bạn muốn đi đâu?"
+            enterKeyHint="send"
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface-muted px-3 py-2 text-body text-ink placeholder:text-muted focus-visible:border-brand-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+          />
+
+          {isSpeechSupported ? (
             <button
               type="button"
-              onClick={onToggleManualPanel}
-              aria-pressed={isManualPanelOpen}
+              onClick={onToggleSpeech}
+              aria-label={speechAriaLabel}
+              aria-pressed={isSpeechActive}
               className={cn(
-                'min-h-11 rounded-lg border px-3 text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
-                isManualPanelOpen
-                  ? 'border-brand-border bg-brand-soft text-brand hover:bg-surface-hover'
-                  : 'border-line bg-surface-soft text-ink hover:bg-surface-hover',
+                'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
+                isRecording
+                  ? 'border-danger-border bg-danger-soft text-danger hover:bg-danger-soft-hover'
+                  : isRequestingMic
+                    ? 'border-brand-border bg-brand-soft text-brand hover:bg-surface-hover'
+                    : 'border-line bg-surface-muted text-ink hover:bg-surface-hover',
               )}
             >
-              {isManualPanelOpen ? 'Đóng thủ công' : 'Thêm điểm'}
+              {isRecording ? <StopIcon /> : <MicIcon />}
             </button>
-          </div>
+          ) : null}
 
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="min-h-12 rounded-lg bg-brand px-4 text-body font-semibold text-white transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {showButtonSpinner ? 'Đang tìm...' : 'Tìm lộ trình'}
-          </button>
-        </div>
-      </form>
-
-      {gpsError ? (
-        <p role="status" className="mt-2 text-body text-warning">
-          {gpsError}
-        </p>
-      ) : null}
-
-      {speechError ? (
-        <p role="status" className="mt-2 text-body text-warning">
-          {speechError}
-        </p>
-      ) : null}
-      {speechStatus === 'transcribing' ? (
-        <p role="status" className="mt-2 text-body text-muted">Đang chuyển giọng nói thành văn bản...</p>
-      ) : null}
-
-      {showSamplePrompts ? (
-        <div className="mt-2.5 border-t border-line pt-2.5">
-          <p className="mb-1.5 text-body font-medium uppercase tracking-wider text-muted">
-            Thử nhanh lộ trình mẫu
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {SAMPLE_PROMPTS.map((sample) => (
-              <button
-                key={sample.id}
-                type="button"
-                onClick={() => onSubmitPrompt(sample.prompt)}
-                disabled={isLoading}
-                className="min-h-11 rounded-lg border border-line bg-surface-muted px-2.5 py-1.5 text-left text-body text-ink transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50"
-              >
-                {sample.title}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </section>
+          {hasPromptContent ? (
+            <button
+              type="submit"
+              disabled={isLoading}
+              aria-label="Tìm lộ trình"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl bg-brand text-white transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <SendIcon />
+            </button>
+          ) : null}
+        </form>
+      </section>
+    </div>
   );
 }

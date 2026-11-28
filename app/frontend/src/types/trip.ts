@@ -187,4 +187,26 @@ export type StopMarkerItem = {
   isStart: boolean;
   isEnd: boolean;
   isResolvedDraft?: boolean;
+  address?: string | null;
+  source?: string | null;
+  confidence?: number | null;
+};
+
+export type SelectedPlaceOrigin = 'route_stop' | 'map_feature' | 'map_point' | 'search_result';
+
+export type SelectedPlace = {
+  id: string;
+  name: string;
+  address: string | null;
+  category: string | null;
+  lat: number;
+  lng: number;
+  origin: SelectedPlaceOrigin;
+  isRecognized: boolean;
+  source: string | null;
+  stopId?: string | null;
+  orderIndex?: number | null;
+  isStart?: boolean;
+  isEnd?: boolean;
+  confidence?: number | null;
 };

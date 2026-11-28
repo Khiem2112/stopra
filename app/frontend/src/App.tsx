@@ -1,18 +1,32 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import type { JSX } from 'react';
 import { MapCanvas } from './components/MapCanvas';
+import { PlaceCard } from './components/PlaceCard';
 import { PromptBar } from './components/PromptBar';
 import { TripSheet } from './components/TripSheet';
-import { GpsTrackingControls } from './components/GpsTrackingControls';
 import { useGeolocation } from './hooks/useGeolocation';
 import { usePlanTrip } from './hooks/usePlanTrip';
 import { useSpeechPrompt } from './hooks/useSpeechPrompt';
-import type { CoordinateInput, PlaceCandidate, UnresolvedStopInfo } from './types/trip';
+import { useVisualViewportOffset } from './hooks/useVisualViewportOffset';
+import { cn } from './lib/cn';
+import { createSelectedPlaceFromStopMarker } from './lib/mapPlace';
+import type {
+  CoordinateInput,
+  MapPickTarget,
+  PlaceCandidate,
+  SelectedPlace,
+  TripPlanResponse,
+  UnresolvedStopInfo,
+} from './types/trip';
 
 const ADMIN_LOGS_PATH = '/admin/logs';
 
-const DayPlannerPage = lazy(() => import('./components/DayPlannerPage').then((module) => ({ default: module.DayPlannerPage })));
-const PublicSharedPage = lazy(() => import('./components/PublicSharedPage').then((module) => ({ default: module.PublicSharedPage })));
-
+const DayPlannerPage = lazy(() =>
+  import('./components/DayPlannerPage').then((module) => ({ default: module.DayPlannerPage })),
+);
+const PublicSharedPage = lazy(() =>
+  import('./components/PublicSharedPage').then((module) => ({ default: module.PublicSharedPage })),
+);
 const AdminLogsPage = lazy(() =>
   import('./components/AdminLogsPage').then((module) => ({
     default: module.AdminLogsPage,
@@ -24,18 +38,22 @@ function isAdminLogsRoute(pathname: string): boolean {
   return normalized === ADMIN_LOGS_PATH;
 }
 
-function StopraMapShell() {
+function StopraMapShell(): JSX.Element {
   const gps = useGeolocation();
   const [gpsRecenterRequest, setGpsRecenterRequest] = useState<CoordinateInput & { nonce: number }>();
+  const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
+  const [isTripDetailOpen, setIsTripDetailOpen] = useState(false);
+  const keyboardOffsetPx = useVisualViewportOffset();
+
   const {
     position: gpsPosition,
-    status: gpsStatus,
-    error: gpsError,
     requestLocation,
     clearLocation,
   } = gps;
   const latestGpsPosition = useRef(gpsPosition);
-  useEffect(() => { latestGpsPosition.current = gpsPosition; }, [gpsPosition]);
+  useEffect(() => {
+    latestGpsPosition.current = gpsPosition;
+  }, [gpsPosition]);
 
   const {
     isSupported: isSpeechSupported,
@@ -78,6 +96,18 @@ function StopraMapShell() {
     clearTrip,
   } = usePlanTrip();
 
+  const previousTripResponseRef = useRef<TripPlanResponse | null>(null);
+  useEffect(() => {
+    if (tripResponse && tripResponse !== previousTripResponseRef.current) {
+      previousTripResponseRef.current = tripResponse;
+      if (tripResponse.status === 'planned') {
+        setIsTripDetailOpen(false);
+      }
+    } else if (!tripResponse) {
+      previousTripResponseRef.current = null;
+    }
+  }, [tripResponse]);
+
   const handleToggleGps = useCallback((): void => {
     if (gpsPosition) {
       clearLocation();
@@ -85,6 +115,13 @@ function StopraMapShell() {
     }
     void requestLocation();
   }, [clearLocation, gpsPosition, requestLocation]);
+
+  const handleRecenterGps = useCallback((): void => {
+    const fix = gps.trackedPosition ?? gpsPosition;
+    if (fix) {
+      setGpsRecenterRequest({ lat: fix.lat, lng: fix.lng, nonce: Date.now() });
+    }
+  }, [gps.trackedPosition, gpsPosition]);
 
   const handleToggleSpeech = useCallback((): void => {
     if (speechStatus === 'recording') {
@@ -97,22 +134,49 @@ function StopraMapShell() {
     }
     cancelPlanRequest();
     startListening((transcript) => {
+      setSelectedPlace(null);
       void submitPrompt(transcript, latestGpsPosition.current);
     });
-  }, [cancelListening, cancelPlanRequest, speechStatus, startListening,
-    stopListening, submitPrompt]);
+  }, [
+    cancelListening,
+    cancelPlanRequest,
+    speechStatus,
+    startListening,
+    stopListening,
+    submitPrompt,
+  ]);
 
   const handleSubmitPrompt = useCallback(
     (overridePrompt?: string): void => {
       cancelListening();
+      setSelectedPlace(null);
       void submitPrompt(overridePrompt, gpsPosition);
     },
     [cancelListening, gpsPosition, submitPrompt],
   );
 
   const handleToggleManualPanel = useCallback((): void => {
-    setIsManualPanelOpen(!isManualPanelOpen);
+    const nextOpen = !isManualPanelOpen;
+    setIsManualPanelOpen(nextOpen);
+    if (nextOpen) {
+      setSelectedPlace(null);
+      setIsTripDetailOpen(false);
+    }
   }, [isManualPanelOpen, setIsManualPanelOpen]);
+
+  const handleOpenManualPanel = useCallback((): void => {
+    setSelectedPlace(null);
+    setIsTripDetailOpen(false);
+    setIsManualPanelOpen(true);
+  }, [setIsManualPanelOpen]);
+
+  const handleStartMapPick = useCallback(
+    (target: MapPickTarget): void => {
+      setSelectedPlace(null);
+      setMapPickTarget(target);
+    },
+    [setMapPickTarget],
+  );
 
   const handleAddGpsStartStop = useCallback((): void => {
     if (gpsPosition) {
@@ -171,6 +235,45 @@ function StopraMapShell() {
     ],
   );
 
+  const handleInspectMapPlace = useCallback(
+    (place: SelectedPlace): void => {
+      if (mapPickTarget) {
+        return;
+      }
+      setFocusedStopId(null);
+      setIsTripDetailOpen(false);
+      setSelectedPlace(place);
+    },
+    [mapPickTarget, setFocusedStopId],
+  );
+
+  const handleSelectMarker = useCallback(
+    (stopId: string): void => {
+      if (mapPickTarget) {
+        return;
+      }
+      setFocusedStopId(stopId);
+      const marker = mapMarkers.find((item) => item.id === stopId);
+      if (marker) {
+        setIsTripDetailOpen(false);
+        setSelectedPlace(createSelectedPlaceFromStopMarker(marker));
+      }
+    },
+    [mapMarkers, mapPickTarget, setFocusedStopId],
+  );
+
+  const handleClosePlaceCard = useCallback((): void => {
+    if (selectedPlace?.origin === 'route_stop') {
+      setFocusedStopId(null);
+    }
+    setSelectedPlace(null);
+  }, [selectedPlace, setFocusedStopId]);
+
+  const handleOpenTripDetail = useCallback((): void => {
+    setSelectedPlace(null);
+    setIsTripDetailOpen(true);
+  }, []);
+
   const handleResolveWithCandidate = useCallback(
     (unresolved: UnresolvedStopInfo, candidate: PlaceCandidate): void => {
       void resolveUnresolvedWithCandidate(unresolved, candidate);
@@ -205,8 +308,17 @@ function StopraMapShell() {
     [gpsPosition, requestLocation, resolveUnresolvedWithCoords],
   );
 
-  const showSamplePrompts =
-    uiStatus === 'idle' && draftStops.length === 0 && !isManualPanelOpen;
+  const showActiveGpsBanner =
+    !mapPickTarget && (gps.isTracking || gps.trackingStatus === 'error');
+  const gpsBannerWarning = gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error';
+  const showPlaceCard = selectedPlace !== null && !mapPickTarget && !isManualPanelOpen;
+  const showTripSheet =
+    !mapPickTarget &&
+    (!showPlaceCard ||
+      isManualPanelOpen ||
+      uiStatus === 'needs_disambiguation' ||
+      uiStatus === 'error' ||
+      uiStatus === 'loading');
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-canvas text-ink">
@@ -218,42 +330,63 @@ function StopraMapShell() {
         gpsUncertain={gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error'}
         gpsRecenterRequest={gpsRecenterRequest}
         focusedStopId={focusedStopId}
+        selectedPlace={selectedPlace}
         mapPickTarget={mapPickTarget}
         onMapPick={handleMapPick}
         onCancelMapPick={() => setMapPickTarget(null)}
-        onSelectMarker={setFocusedStopId}
+        onSelectMarker={handleSelectMarker}
+        onInspectMapPlace={handleInspectMapPlace}
       />
 
-      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 md:w-[432px] md:justify-start md:gap-3 md:p-4">
-        <div className="pointer-events-auto min-h-0 max-h-[45dvh] overflow-y-auto overscroll-contain md:max-h-none md:overflow-visible">
-          <a href="/day" className="mb-2 inline-flex min-h-11 items-center rounded-lg bg-surface px-4 font-semibold text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">Du lịch một ngày và lịch sử</a>
-          <PromptBar
-            promptText={promptText}
-            onPromptChange={setPromptText}
-            onSubmitPrompt={handleSubmitPrompt}
-            uiStatus={uiStatus}
-            loadingStage={loadingStage}
-            gpsPosition={gpsPosition}
-            gpsStatus={gpsStatus}
-            gpsError={gpsError}
-            onToggleGps={handleToggleGps}
-            isSpeechSupported={isSpeechSupported}
-            speechStatus={speechStatus}
-            speechError={speechError}
-            useBrowserFallback={useBrowserFallback}
-            onToggleSpeech={handleToggleSpeech}
-            isManualPanelOpen={isManualPanelOpen}
-            onToggleManualPanel={handleToggleManualPanel}
-            healthStatus={healthStatus}
-            showSamplePrompts={showSamplePrompts}
-          />
-          <GpsTrackingControls gps={gps} onRecenter={() => {
-            const fix = gps.trackedPosition ?? gpsPosition;
-            if (fix) setGpsRecenterRequest({ lat: fix.lat, lng: fix.lng, nonce: Date.now() });
-          }} />
+      {showActiveGpsBanner ? (
+        <div
+          role="status"
+          className={cn(
+            'pointer-events-auto absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-body shadow-md backdrop-blur md:right-auto md:max-w-sm',
+            gpsBannerWarning
+              ? 'border-warning-border bg-warning-soft text-warning'
+              : 'border-line bg-surface text-ink',
+          )}
+        >
+          <div className="min-w-0">
+            <p className="truncate font-semibold">
+              {gps.trackingError
+                ? gps.trackingError
+                : gps.trackedPosition
+                  ? `GPS · ${new Date(gps.trackedPosition.timestamp).toLocaleTimeString('vi-VN', {
+                      timeZone: 'Asia/Ho_Chi_Minh',
+                    })} · Sai số khoảng ${Math.ceil(gps.trackedPosition.accuracy)} m`
+                  : 'Đang chờ tín hiệu GPS...'}
+            </p>
+            {gps.isStale || gps.isInaccurate ? (
+              <p className="truncate text-body">
+                {gps.isStale ? 'Vị trí đã cũ' : ''}
+                {gps.isStale && gps.isInaccurate ? ' · ' : ''}
+                {gps.isInaccurate ? 'Độ chính xác thấp' : ''}
+              </p>
+            ) : null}
+          </div>
+          {gps.trackedPosition ? (
+            <button
+              type="button"
+              onClick={handleRecenterGps}
+              className="min-h-11 shrink-0 rounded-lg border border-line bg-surface px-2.5 text-body font-semibold text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+            >
+              Về vị trí
+            </button>
+          ) : null}
         </div>
+      ) : null}
 
-        <div className="pointer-events-none md:min-h-0 md:flex-1">
+      <div
+        style={keyboardOffsetPx > 0 ? { bottom: `${keyboardOffsetPx}px` } : undefined}
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex max-h-full flex-col justify-end gap-2 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:left-4 md:right-auto md:w-[424px] md:px-0 md:pb-4"
+      >
+        {showPlaceCard ? (
+          <PlaceCard place={selectedPlace} onClose={handleClosePlaceCard} />
+        ) : null}
+
+        {showTripSheet ? (
           <TripSheet
             uiStatus={uiStatus}
             loadingStage={loadingStage}
@@ -264,16 +397,20 @@ function StopraMapShell() {
             gpsPosition={gpsPosition}
             focusedStopId={focusedStopId}
             isManualPanelOpen={isManualPanelOpen}
-            onOpenManualPanel={() => setIsManualPanelOpen(true)}
+            isDetailOpen={isTripDetailOpen}
+            onOpenDetail={handleOpenTripDetail}
+            onCloseDetail={() => setIsTripDetailOpen(false)}
+            onOpenManualPanel={handleOpenManualPanel}
             onCloseManualPanel={() => setIsManualPanelOpen(false)}
             onFocusStop={setFocusedStopId}
-            onStartMapPick={setMapPickTarget}
+            onStartMapPick={handleStartMapPick}
             onAddCandidateStop={handleAddCandidateStop}
             onAddGpsStartStop={handleAddGpsStartStop}
             onRemoveDraftStop={removeDraftStop}
             onSetDraftStopRole={setDraftStopRole}
             onSubmitDraftStops={() => {
               cancelListening();
+              setSelectedPlace(null);
               void submitDraftStops();
             }}
             onResolveWithCandidate={handleResolveWithCandidate}
@@ -281,16 +418,37 @@ function StopraMapShell() {
             onRetry={() => void retryLastRequest()}
             onClearTrip={() => {
               cancelListening();
+              setSelectedPlace(null);
+              setIsTripDetailOpen(false);
               clearTrip();
             }}
           />
-        </div>
+        ) : null}
+
+        <PromptBar
+          promptText={promptText}
+          onPromptChange={setPromptText}
+          onSubmitPrompt={handleSubmitPrompt}
+          uiStatus={uiStatus}
+          loadingStage={loadingStage}
+          gps={gps}
+          onToggleGps={handleToggleGps}
+          onRecenterGps={handleRecenterGps}
+          isSpeechSupported={isSpeechSupported}
+          speechStatus={speechStatus}
+          speechError={speechError}
+          useBrowserFallback={useBrowserFallback}
+          onToggleSpeech={handleToggleSpeech}
+          isManualPanelOpen={isManualPanelOpen}
+          onToggleManualPanel={handleToggleManualPanel}
+          healthStatus={healthStatus}
+        />
       </div>
     </main>
   );
 }
 
-export function App() {
+export function App(): JSX.Element {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
 
   useEffect(() => {
@@ -304,9 +462,21 @@ export function App() {
   }, []);
 
   if (pathname === '/day' || pathname === '/day/' || pathname.startsWith('/shared/')) {
-    return <Suspense fallback={<main className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-body text-muted">Đang tải lịch trình...</main>}>
-      {pathname.startsWith('/shared/') ? <PublicSharedPage token={pathname.slice('/shared/'.length)} /> : <DayPlannerPage />}
-    </Suspense>;
+    return (
+      <Suspense
+        fallback={
+          <main className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-body text-muted">
+            Đang tải lịch trình...
+          </main>
+        }
+      >
+        {pathname.startsWith('/shared/') ? (
+          <PublicSharedPage token={pathname.slice('/shared/'.length)} />
+        ) : (
+          <DayPlannerPage />
+        )}
+      </Suspense>
+    );
   }
 
   if (isAdminLogsRoute(pathname)) {

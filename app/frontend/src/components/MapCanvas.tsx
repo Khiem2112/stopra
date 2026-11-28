@@ -1,14 +1,18 @@
 import * as maplibregl from 'maplibre-gl';
 import mapLibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { useEffect, useRef, useState } from 'react';
+import type { JSX } from 'react';
 import { cn } from '../lib/cn';
 import { HCMC_CENTER_LNGLAT } from '../lib/format';
+import { extractPlaceFromMapClick } from '../lib/mapPlace';
+import type { MapRenderedFeatureLike } from '../lib/mapPlace';
 import type {
   CoordinateInput,
   GeoJsonLineString,
   LngLatTuple,
   MapPickTarget,
   RoutingMode,
+  SelectedPlace,
   StopMarkerItem,
 } from '../types/trip';
 
@@ -46,10 +50,12 @@ type MapCanvasProps = {
   gpsRecenterRequest?: CoordinateInput & { nonce: number };
   embedded?: boolean;
   focusedStopId: string | null;
+  selectedPlace?: SelectedPlace | null;
   mapPickTarget: MapPickTarget | null;
   onMapPick: (lat: number, lng: number) => void;
   onCancelMapPick: () => void;
   onSelectMarker?: (stopId: string) => void;
+  onInspectMapPlace?: (place: SelectedPlace) => void;
 };
 
 function createMarkerElement(markerItem: StopMarkerItem, isFocused: boolean): HTMLButtonElement {
@@ -69,6 +75,18 @@ function createMarkerElement(markerItem: StopMarkerItem, isFocused: boolean): HT
   );
   button.textContent = markerItem.orderIndex !== null ? String(markerItem.orderIndex) : 'P';
   return button;
+}
+
+function createSelectedPlaceMarkerElement(place: SelectedPlace): HTMLDivElement {
+  const pin = document.createElement('div');
+  pin.setAttribute('role', 'img');
+  pin.setAttribute('aria-label', place.name);
+  pin.className =
+    'flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-brand text-white shadow-lg ring-4 ring-brand-ring/50';
+  const dot = document.createElement('span');
+  dot.className = 'h-3 w-3 rounded-full bg-white';
+  pin.appendChild(dot);
+  return pin;
 }
 
 function createGpsMarkerElement(uncertain: boolean): HTMLDivElement {
@@ -180,14 +198,17 @@ export function MapCanvas({
   gpsRecenterRequest,
   embedded = false,
   focusedStopId,
+  selectedPlace = null,
   mapPickTarget,
   onMapPick,
   onCancelMapPick,
   onSelectMarker,
-}: MapCanvasProps) {
+  onInspectMapPlace,
+}: MapCanvasProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const stopMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const selectedPlaceMarkerRef = useRef<maplibregl.Marker | null>(null);
   const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
   const styleReadyRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
@@ -201,6 +222,12 @@ export function MapCanvas({
 
   const onSelectMarkerRef = useRef(onSelectMarker);
   onSelectMarkerRef.current = onSelectMarker;
+
+  const onInspectMapPlaceRef = useRef(onInspectMapPlace);
+  onInspectMapPlaceRef.current = onInspectMapPlace;
+
+  const selectedPlaceRef = useRef<SelectedPlace | null>(selectedPlace);
+  selectedPlaceRef.current = selectedPlace;
 
   const latestRouteRef = useRef<{
     geometry: GeoJsonLineString | null;
@@ -242,10 +269,30 @@ export function MapCanvas({
     };
 
     const handleMapClick = (event: maplibregl.MapMouseEvent): void => {
-      if (!mapPickTargetRef.current) {
+      if (mapPickTargetRef.current) {
+        onMapPickRef.current(event.lngLat.lat, event.lngLat.lng);
         return;
       }
-      onMapPickRef.current(event.lngLat.lat, event.lngLat.lng);
+
+      if (!onInspectMapPlaceRef.current) {
+        return;
+      }
+
+      let renderedFeatures: readonly MapRenderedFeatureLike[] = [];
+      try {
+        if (map.isStyleLoaded()) {
+          renderedFeatures = map.queryRenderedFeatures(event.point) as readonly MapRenderedFeatureLike[];
+        }
+      } catch {
+        renderedFeatures = [];
+      }
+
+      const inspected = extractPlaceFromMapClick(
+        event.lngLat.lat,
+        event.lngLat.lng,
+        renderedFeatures,
+      );
+      onInspectMapPlaceRef.current(inspected);
     };
 
     map.on('load', handleStyleReady);
@@ -260,6 +307,8 @@ export function MapCanvas({
         marker.remove();
       }
       stopMarkersRef.current = [];
+      selectedPlaceMarkerRef.current?.remove();
+      selectedPlaceMarkerRef.current = null;
       gpsMarkerRef.current?.remove();
       gpsMarkerRef.current = null;
       map.off('load', handleStyleReady);
@@ -302,24 +351,70 @@ export function MapCanvas({
     }
     stopMarkersRef.current = [];
 
+    const useNativePopup = embedded || !onInspectMapPlaceRef.current;
+
     for (const item of markers) {
       const element = createMarkerElement(item, focusedStopId === item.id);
       element.addEventListener('click', (event) => {
         event.stopPropagation();
+        if (mapPickTargetRef.current) {
+          onMapPickRef.current(item.lat, item.lng);
+          return;
+        }
         onSelectMarkerRef.current?.(item.id);
       });
 
-      const popup = new maplibregl.Popup({ offset: 18, closeButton: false }).setText(
-        item.orderIndex !== null ? `${item.orderIndex}. ${item.label}` : item.label,
-      );
-
-      const marker = new maplibregl.Marker({ element })
-        .setLngLat([item.lng, item.lat])
-        .setPopup(popup)
-        .addTo(map);
+      const marker = new maplibregl.Marker({ element }).setLngLat([item.lng, item.lat]);
+      if (useNativePopup) {
+        const popup = new maplibregl.Popup({ offset: 18, closeButton: false }).setText(
+          item.orderIndex !== null ? `${item.orderIndex}. ${item.label}` : item.label,
+        );
+        marker.setPopup(popup);
+      }
+      marker.addTo(map);
       stopMarkersRef.current.push(marker);
     }
-  }, [focusedStopId, markers]);
+  }, [embedded, focusedStopId, markers]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) {
+      return;
+    }
+
+    selectedPlaceMarkerRef.current?.remove();
+    selectedPlaceMarkerRef.current = null;
+
+    if (!selectedPlace || selectedPlace.origin === 'route_stop') {
+      return;
+    }
+
+    const marker = new maplibregl.Marker({
+      element: createSelectedPlaceMarkerElement(selectedPlace),
+    })
+      .setLngLat([selectedPlace.lng, selectedPlace.lat])
+      .addTo(map);
+    selectedPlaceMarkerRef.current = marker;
+  }, [selectedPlace]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !selectedPlace) {
+      return;
+    }
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const padding = embedded
+      ? { top: 32, right: 32, bottom: 32, left: 32 }
+      : isMobile
+        ? { top: 48, right: 24, bottom: 250, left: 24 }
+        : { top: 64, right: 64, bottom: 64, left: 440 };
+
+    map.easeTo({
+      center: [selectedPlace.lng, selectedPlace.lat],
+      padding,
+      duration: 350,
+    });
+  }, [embedded, selectedPlace]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -343,7 +438,9 @@ export function MapCanvas({
   useEffect(() => {
     if (!gpsRecenterRequest) return;
     mapRef.current?.easeTo({
-      center: [gpsRecenterRequest.lng, gpsRecenterRequest.lat], zoom: 15, duration: 400,
+      center: [gpsRecenterRequest.lng, gpsRecenterRequest.lat],
+      zoom: 15,
+      duration: 400,
     });
   }, [gpsRecenterRequest]);
 
@@ -368,9 +465,11 @@ export function MapCanvas({
     }
 
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    const padding = embedded ? { top: 32, right: 32, bottom: 32, left: 32 } : isMobile
-      ? { top: 150, right: 40, bottom: 260, left: 40 }
-      : { top: 64, right: 64, bottom: 64, left: 450 };
+    const padding = embedded
+      ? { top: 32, right: 32, bottom: 32, left: 32 }
+      : isMobile
+        ? { top: 72, right: 32, bottom: 190, left: 32 }
+        : { top: 64, right: 64, bottom: 64, left: 450 };
 
     if (points.length === 1) {
       map.flyTo({ center: points[0], zoom: 14.5, padding, duration: 500 });
@@ -387,6 +486,9 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusedStopId) {
+      return;
+    }
+    if (selectedPlaceRef.current?.stopId === focusedStopId) {
       return;
     }
     const target = markers.find((item) => item.id === focusedStopId);
@@ -408,13 +510,13 @@ export function MapCanvas({
       />
 
       {tileNotice ? (
-        <div className="pointer-events-none absolute right-3 bottom-24 z-10 max-w-xs rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-body text-warning shadow-lg md:bottom-4">
+        <div className="pointer-events-none absolute top-3 right-3 z-10 max-w-xs rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-body text-warning shadow-lg">
           {tileNotice}
         </div>
       ) : null}
 
       {mapPickTarget ? (
-        <div className="absolute inset-x-3 bottom-36 z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-brand-border bg-surface px-4 py-2.5 text-body text-ink shadow-lg backdrop-blur md:bottom-6 md:left-[440px] md:right-6">
+        <div className="absolute inset-x-3 top-3 z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-brand-border bg-surface px-4 py-2.5 text-body text-ink shadow-lg backdrop-blur md:left-[448px] md:right-6">
           <div className="min-w-0">
             <p className="font-semibold text-brand">Chạm vào bản đồ để chọn vị trí</p>
             <p className="truncate text-body text-muted">

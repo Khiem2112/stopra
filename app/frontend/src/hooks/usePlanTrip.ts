@@ -200,6 +200,7 @@ export function usePlanTrip(): UsePlanTripResult {
 
         if (response.status === 'planned') {
           setUiStatus('planned');
+          setIsManualPanelOpen(false);
           setResolvedStopSelections({});
           setDraftStops(toExplicitFromPlanned(response));
           setFocusedStopId(response.stops[0]?.id ?? null);
@@ -512,6 +513,9 @@ export function usePlanTrip(): UsePlanTripResult {
         orderIndex: stop.order_index,
         isStart: stop.is_start,
         isEnd: stop.is_end,
+        address: stop.address,
+        source: stop.source,
+        confidence: stop.confidence,
       }));
     }
 
@@ -525,6 +529,9 @@ export function usePlanTrip(): UsePlanTripResult {
         isStart: draft.is_start,
         isEnd: draft.is_end,
         isResolvedDraft: true,
+        address: draft.address,
+        source: draft.source,
+        confidence: draft.confidence,
       }));
 
       for (const selected of Object.values(resolvedStopSelections)) {
@@ -543,6 +550,9 @@ export function usePlanTrip(): UsePlanTripResult {
             isStart: Boolean(selected.is_start),
             isEnd: Boolean(selected.is_end),
             isResolvedDraft: true,
+            address: selected.address ?? null,
+            source: selected.source ?? null,
+            confidence: selected.confidence ?? null,
           });
         }
       }
@@ -563,6 +573,9 @@ export function usePlanTrip(): UsePlanTripResult {
         isStart: Boolean(stop.is_start),
         isEnd: Boolean(stop.is_end),
         isResolvedDraft: true,
+        address: stop.address ?? null,
+        source: stop.source ?? null,
+        confidence: stop.confidence ?? null,
       }));
   }, [draftStops, isManualPanelOpen, resolvedStopSelections, tripResponse]);
 
