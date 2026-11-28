@@ -20,20 +20,38 @@ from app.core.metrics import MetricsRegistry
 from app.repositories.agent_log_repository import AgentLogRepository
 from app.repositories.trip_repository import PersistedTripRecord, TripRepository
 from app.schemas.admin_logs import AgentLogLLMStatus, AgentLogTripStatus
-from app.schemas.prompt_parser import LLMAttemptTrace, LLMParseResult, ParsedStopIntent
+from app.schemas.geocoding import GeocodeSearchResult
+from app.schemas.prompt_parser import (
+    MAX_TRIP_STOPS,
+    AddStopPosition,
+    LLMAttemptTrace,
+    LLMParseResult,
+    ParsedStopIntent,
+)
 from app.schemas.routing import RoutableStop, RoutePlanResult
 from app.schemas.trip import (
+    AddStopToRouteRequest,
+    AddStopToRouteResponse,
     CoordinateInput,
     ExplicitStopInput,
+    InsertionPositionOption,
+    PlacementClarificationInfo,
     ResolvedStopDraft,
     TripPlanRequest,
     TripPlanResponse,
     UnresolvedStopInfo,
 )
-from app.services.geocoding_service import GeocodingService
-from app.services.routing_service import RoutingValidationError
+from app.services.geocoding_service import GeocodingService, normalize_vietnamese_query
+from app.services.routing_service import RoutingValidationError, haversine_distance_meters
 
 logger = structlog.get_logger(__name__)
+
+_AMBIGUOUS_CONFIDENCE_GAP = 0.05
+_AMBIGUOUS_DUPLICATE_DISTANCE_METERS = 150.0
+
+
+class MaxTripStopsExceededError(RoutingValidationError):
+    """Raised when inserting a stop would exceed the maximum allowed trip stop count."""
 
 
 def _build_route_cache_key(
@@ -92,6 +110,185 @@ def _extract_last_provider_and_model(
         if item.outcome != "skipped_missing_key":
             return (item.provider, item.model)
     return (None, None)
+
+
+def _is_ambiguous_direct_geocode(search_result: GeocodeSearchResult) -> bool:
+    if not search_result.resolved or search_result.best_match is None:
+        return False
+    if search_result.needs_disambiguation:
+        return True
+    if len(search_result.candidates) < 2:
+        return False
+
+    first = search_result.best_match
+    runner_up = next(
+        (
+            candidate
+            for candidate in search_result.candidates
+            if candidate.id != first.id
+            or candidate.lat != first.lat
+            or candidate.lng != first.lng
+        ),
+        None,
+    )
+    if runner_up is None:
+        return False
+
+    confidence_gap = first.confidence - runner_up.confidence
+    same_name = normalize_vietnamese_query(first.name) == normalize_vietnamese_query(runner_up.name)
+    distance_apart = haversine_distance_meters(first.lat, first.lng, runner_up.lat, runner_up.lng)
+    if (
+        same_name
+        and confidence_gap <= _AMBIGUOUS_CONFIDENCE_GAP
+        and distance_apart > _AMBIGUOUS_DUPLICATE_DISTANCE_METERS
+    ):
+        return True
+    return first.confidence < 0.85 and confidence_gap <= _AMBIGUOUS_CONFIDENCE_GAP
+
+
+def _match_reference_stop_indices(
+    current_stops: Sequence[RoutableStop],
+    reference_query: str,
+) -> list[int]:
+    norm_ref = normalize_vietnamese_query(reference_query)
+    if not norm_ref:
+        return []
+
+    norm_labels = [normalize_vietnamese_query(stop.label) for stop in current_stops]
+    exact_matches = [idx for idx, label in enumerate(norm_labels) if label == norm_ref]
+    if exact_matches:
+        return exact_matches
+
+    if len(norm_ref) >= 2:
+        substring_matches = [
+            idx
+            for idx, label in enumerate(norm_labels)
+            if norm_ref in label or (len(label) >= 2 and label in norm_ref)
+        ]
+        if substring_matches:
+            return substring_matches
+
+    ref_tokens = set(norm_ref.split())
+    if ref_tokens:
+        token_matches = [
+            idx
+            for idx, label in enumerate(norm_labels)
+            if ref_tokens.issubset(set(label.split()))
+        ]
+        if token_matches:
+            return token_matches
+
+    return []
+
+
+def _build_placement_options(
+    current_stops: Sequence[RoutableStop],
+) -> list[InsertionPositionOption]:
+    options: list[InsertionPositionOption] = []
+    for idx in range(1, len(current_stops)):
+        prev_label = current_stops[idx - 1].label
+        next_label = current_stops[idx].label
+        options.append(
+            InsertionPositionOption(
+                insert_index=idx,
+                label=f"Sau {prev_label} · Trước {next_label}",
+            )
+        )
+    return options
+
+
+def _resolve_insert_position(
+    current_stops: Sequence[RoutableStop],
+    *,
+    position: AddStopPosition,
+    reference_stop_query: str | None,
+) -> tuple[int | None, PlacementClarificationInfo | None]:
+    if position == "before_end":
+        return (len(current_stops) - 1, None)
+
+    options = _build_placement_options(current_stops)
+    ref_text = (reference_stop_query or "").strip()
+    matched_indices = _match_reference_stop_indices(current_stops, ref_text)
+
+    if not matched_indices:
+        return (
+            None,
+            PlacementClarificationInfo(
+                reason="reference_not_found",
+                reference_query=ref_text or None,
+                requested_position=position,
+                message=(
+                    f"Không tìm thấy điểm tham chiếu '{ref_text}' trong lộ trình hiện tại. "
+                    "Vui lòng chọn vị trí chèn bên dưới."
+                ),
+                matched_stop_ids=[],
+                options=options,
+            ),
+        )
+
+    if len(matched_indices) > 1:
+        matched_ids = [current_stops[idx].id for idx in matched_indices]
+        return (
+            None,
+            PlacementClarificationInfo(
+                reason="reference_ambiguous",
+                reference_query=ref_text or None,
+                requested_position=position,
+                message=(
+                    f"Mốc '{ref_text}' khớp với nhiều điểm trong lộ trình hiện tại. "
+                    "Vui lòng chọn chính xác vị trí muốn chèn."
+                ),
+                matched_stop_ids=matched_ids,
+                options=options,
+            ),
+        )
+
+    ref_idx = matched_indices[0]
+    ref_stop = current_stops[ref_idx]
+    if position == "before_stop" and ref_idx == 0:
+        return (
+            None,
+            PlacementClarificationInfo(
+                reason="reference_conflict_start",
+                reference_query=ref_text or ref_stop.label,
+                requested_position=position,
+                message=(
+                    f"Không thể chèn trước điểm xuất phát '{ref_stop.label}' vì lộ trình giữ nguyên "
+                    "điểm đầu và điểm cuối. Vui lòng chọn vị trí chèn hợp lệ bên dưới."
+                ),
+                matched_stop_ids=[ref_stop.id],
+                options=options,
+            ),
+        )
+
+    if position == "after_stop" and ref_idx == len(current_stops) - 1:
+        return (
+            None,
+            PlacementClarificationInfo(
+                reason="reference_conflict_end",
+                reference_query=ref_text or ref_stop.label,
+                requested_position=position,
+                message=(
+                    f"Không thể chèn sau điểm cuối '{ref_stop.label}' vì lộ trình giữ nguyên "
+                    "điểm đầu và điểm cuối. Vui lòng chọn vị trí chèn hợp lệ bên dưới."
+                ),
+                matched_stop_ids=[ref_stop.id],
+                options=options,
+            ),
+        )
+
+    insert_index = ref_idx if position == "before_stop" else ref_idx + 1
+    return (insert_index, None)
+
+
+def _allocate_unique_stop_id(base_id: str, existing_ids: set[str]) -> str:
+    candidate = base_id.strip() or "stop-added"
+    if candidate not in existing_ids:
+        return candidate
+    suffix = 2
+    while f"{candidate}-{suffix}" in existing_ids:
+        suffix += 1
+    return f"{candidate}-{suffix}"
 
 
 class TripService:
@@ -373,6 +570,363 @@ class TripService:
     async def get_trip(self, trip_id: UUID) -> PersistedTripRecord | None:
         """Retrieve a previously persisted trip by UUID."""
         return await self._trip_repository.get_trip_by_id(trip_id)
+
+    async def add_stop_to_route(
+        self,
+        request: AddStopToRouteRequest,
+        *,
+        request_id: str,
+    ) -> AddStopToRouteResponse:
+        """Insert a single stop into an active route while preserving existing stops and order."""
+        total_started = time.perf_counter()
+        stage_timings_ms: dict[str, float] = {
+            "llm_parse": 0.0,
+            "geocode": 0.0,
+            "routing": 0.0,
+        }
+
+        if len(request.current_stops) >= MAX_TRIP_STOPS:
+            raise MaxTripStopsExceededError(
+                f"Lộ trình đã đạt giới hạn tối đa {MAX_TRIP_STOPS} điểm dừng. "
+                "Vui lòng bỏ bớt điểm trước khi thêm điểm mới."
+            )
+
+        llm_provider: str | None = None
+        insert_index: int | None = request.insert_index
+        placement_clarification: PlacementClarificationInfo | None = None
+        resolved_new_stop: ResolvedStopDraft | None = None
+        unresolved_new_stop: UnresolvedStopInfo | None = None
+
+        if request.prompt is not None:
+            llm_started = time.perf_counter()
+            if self._metrics is not None:
+                self._metrics.record_llm_parse_call()
+            try:
+                add_parse = await self._llm_client.parse_add_stop_prompt(
+                    request.prompt,
+                    existing_stop_labels=[stop.label for stop in request.current_stops],
+                    request_id=request_id,
+                )
+            except LLMParserError:
+                llm_elapsed = round((time.perf_counter() - llm_started) * 1000.0, 2)
+                stage_timings_ms["llm_parse"] = llm_elapsed
+                if self._metrics is not None:
+                    self._metrics.record_llm_parse_failure()
+                    self._metrics.record_stage_duration("llm_parse", llm_elapsed)
+                raise
+
+            llm_elapsed = round((time.perf_counter() - llm_started) * 1000.0, 2)
+            stage_timings_ms["llm_parse"] = llm_elapsed
+            if self._metrics is not None:
+                self._metrics.record_stage_duration("llm_parse", llm_elapsed)
+
+            llm_provider = add_parse.provider_name
+            parsed_intent = add_parse.intent
+
+            if insert_index is None:
+                insert_index, placement_clarification = _resolve_insert_position(
+                    request.current_stops,
+                    position=parsed_intent.position,
+                    reference_stop_query=parsed_intent.reference_stop_query,
+                )
+
+            geocode_started = time.perf_counter()
+            resolved_new_stop, unresolved_new_stop = await self._resolve_single_add_stop_intent(
+                intent=parsed_intent.stop,
+                current_location=request.current_location,
+                request_id=request_id,
+            )
+            geocode_elapsed = round((time.perf_counter() - geocode_started) * 1000.0, 2)
+            stage_timings_ms["geocode"] = geocode_elapsed
+            if self._metrics is not None:
+                self._metrics.record_stage_duration("geocode", geocode_elapsed)
+        else:
+            assert request.new_stop is not None
+            if insert_index is None:
+                insert_index = len(request.current_stops) - 1
+
+            geocode_started = time.perf_counter()
+            resolved_new_stop, unresolved_new_stop = await self._resolve_explicit_add_stop(
+                request.new_stop,
+                request_id=request_id,
+            )
+            geocode_elapsed = round((time.perf_counter() - geocode_started) * 1000.0, 2)
+            stage_timings_ms["geocode"] = geocode_elapsed
+            if self._metrics is not None:
+                self._metrics.record_stage_duration("geocode", geocode_elapsed)
+
+        # End any read transaction opened by geocoding before making external OSRM HTTP calls.
+        await self._release_read_transaction()
+
+        if placement_clarification is not None:
+            total_elapsed = round((time.perf_counter() - total_started) * 1000.0, 2)
+            logger.info(
+                "trip_add_stop_needs_placement_clarification",
+                request_id=request_id,
+                reason=placement_clarification.reason,
+                duration_ms=total_elapsed,
+            )
+            return AddStopToRouteResponse(
+                status="needs_placement_clarification",
+                warning=placement_clarification.message,
+                duration_ms=total_elapsed,
+                stage_timings_ms=stage_timings_ms,
+                llm_provider=llm_provider,
+                request_id=request_id,
+                resolved_new_stop=resolved_new_stop,
+                unresolved_stop=unresolved_new_stop,
+                placement_clarification=placement_clarification,
+            )
+
+        if unresolved_new_stop is not None or resolved_new_stop is None:
+            total_elapsed = round((time.perf_counter() - total_started) * 1000.0, 2)
+            if self._metrics is not None:
+                self._metrics.record_trip_plan("unresolved")
+            logger.info(
+                "trip_add_stop_needs_disambiguation",
+                request_id=request_id,
+                reason=unresolved_new_stop.reason if unresolved_new_stop else "not_found",
+                duration_ms=total_elapsed,
+            )
+            return AddStopToRouteResponse(
+                status="needs_disambiguation",
+                warning=(
+                    unresolved_new_stop.message
+                    if unresolved_new_stop is not None
+                    else "Không thể xác định tọa độ điểm mới. Vui lòng chọn gợi ý hoặc chạm trên bản đồ."
+                ),
+                duration_ms=total_elapsed,
+                stage_timings_ms=stage_timings_ms,
+                llm_provider=llm_provider,
+                request_id=request_id,
+                inserted_index=insert_index,
+                unresolved_stop=unresolved_new_stop,
+            )
+
+        assert insert_index is not None
+        existing_ids = {stop.id for stop in request.current_stops}
+        new_stop_id = _allocate_unique_stop_id(resolved_new_stop.id, existing_ids)
+        new_routable = RoutableStop(
+            id=new_stop_id,
+            label=resolved_new_stop.label,
+            lat=resolved_new_stop.lat,
+            lng=resolved_new_stop.lng,
+            is_start=False,
+            is_end=False,
+            confidence=resolved_new_stop.confidence,
+            source=resolved_new_stop.source,
+            address=resolved_new_stop.address,
+        )
+
+        # Preserve every existing stop's ID, coordinates, and metadata while keeping start/end fixed.
+        preserved_existing = [
+            stop.model_copy(
+                update={
+                    "is_start": idx == 0,
+                    "is_end": idx == len(request.current_stops) - 1,
+                }
+            )
+            for idx, stop in enumerate(request.current_stops)
+        ]
+        updated_stops = [
+            *preserved_existing[:insert_index],
+            new_routable,
+            *preserved_existing[insert_index:],
+        ]
+
+        routing_started = time.perf_counter()
+        route_result, route_cache_hit = await self._route_with_cache(
+            updated_stops,
+            pin_end=True,
+            roundtrip=False,
+            preserve_order=True,
+            request_id=request_id,
+        )
+        routing_elapsed = round((time.perf_counter() - routing_started) * 1000.0, 2)
+        stage_timings_ms["routing"] = routing_elapsed
+        if self._metrics is not None:
+            self._metrics.record_stage_duration("routing", routing_elapsed)
+            self._metrics.record_trip_plan(route_result.routing_mode)
+
+        total_elapsed = round((time.perf_counter() - total_started) * 1000.0, 2)
+        logger.info(
+            "trip_add_stop_completed",
+            request_id=request_id,
+            stop_count=len(route_result.ordered_stops),
+            inserted_index=insert_index,
+            added_stop_id=new_routable.id,
+            routing_mode=route_result.routing_mode,
+            cache_hit=route_cache_hit,
+            duration_ms=total_elapsed,
+            stage_timings_ms=stage_timings_ms,
+        )
+        return AddStopToRouteResponse(
+            status="planned",
+            stops=route_result.ordered_stops,
+            total_distance_meters=route_result.total_distance_meters,
+            total_duration_seconds=route_result.total_duration_seconds,
+            geometry=route_result.geometry,
+            legs=route_result.legs,
+            routing_mode=route_result.routing_mode,
+            warning=route_result.warning,
+            cache_hit=route_cache_hit,
+            duration_ms=total_elapsed,
+            stage_timings_ms=stage_timings_ms,
+            llm_provider=llm_provider,
+            request_id=request_id,
+            inserted_index=insert_index,
+            added_stop_id=new_routable.id,
+        )
+
+    async def _resolve_single_add_stop_intent(
+        self,
+        *,
+        intent: ParsedStopIntent,
+        current_location: CoordinateInput | None,
+        request_id: str,
+    ) -> tuple[ResolvedStopDraft | None, UnresolvedStopInfo | None]:
+        stop_id = "stop-added"
+        if intent.kind == "direct_query":
+            return await self._resolve_direct_query_strict(
+                stop_id=stop_id,
+                query=intent.query or "",
+                display_fallback=intent.original_text or intent.query or "",
+                request_id=request_id,
+            )
+
+        resolved_list: list[ResolvedStopDraft] = []
+        unresolved_list: list[UnresolvedStopInfo] = []
+        await self._resolve_single_intent(
+            stop_id=stop_id,
+            intent=intent,
+            is_start=False,
+            is_end=False,
+            current_location=current_location,
+            resolved_out=resolved_list,
+            unresolved_out=unresolved_list,
+            request_id=request_id,
+        )
+        return (
+            resolved_list[0] if resolved_list else None,
+            unresolved_list[0] if unresolved_list else None,
+        )
+
+    async def _resolve_explicit_add_stop(
+        self,
+        stop: ExplicitStopInput,
+        *,
+        request_id: str,
+    ) -> tuple[ResolvedStopDraft | None, UnresolvedStopInfo | None]:
+        stop_id = stop.id or "stop-added"
+        if stop.lat is not None and stop.lng is not None:
+            return (
+                ResolvedStopDraft(
+                    id=stop_id,
+                    label=stop.label or stop.address or "Điểm dừng mới",
+                    lat=stop.lat,
+                    lng=stop.lng,
+                    is_start=False,
+                    is_end=False,
+                    confidence=stop.confidence if stop.confidence is not None else 1.0,
+                    source=stop.source or "map_pin",
+                    address=stop.address,
+                ),
+                None,
+            )
+
+        if stop.query is not None:
+            return await self._resolve_direct_query_strict(
+                stop_id=stop_id,
+                query=stop.query,
+                display_fallback=stop.label or stop.query,
+                request_id=request_id,
+            )
+
+        resolved_list: list[ResolvedStopDraft] = []
+        unresolved_list: list[UnresolvedStopInfo] = []
+        if stop.category is not None and stop.landmark_query is not None:
+            await self._resolve_nearby_category(
+                stop_id=stop_id,
+                category=stop.category,
+                landmark_query=stop.landmark_query,
+                radius_meters=stop.radius_meters,
+                original_text=stop.label or f"{stop.category} near {stop.landmark_query}",
+                is_start=False,
+                is_end=False,
+                resolved_out=resolved_list,
+                unresolved_out=unresolved_list,
+                request_id=request_id,
+            )
+        return (
+            resolved_list[0] if resolved_list else None,
+            unresolved_list[0] if unresolved_list else None,
+        )
+
+    async def _resolve_direct_query_strict(
+        self,
+        *,
+        stop_id: str,
+        query: str,
+        display_fallback: str,
+        request_id: str,
+    ) -> tuple[ResolvedStopDraft | None, UnresolvedStopInfo | None]:
+        search_result = await self._geocoding_service.search_place(
+            query,
+            limit=5,
+            request_id=request_id,
+        )
+        if self._metrics is not None:
+            self._metrics.record_geocode_request(cache_hit=search_result.cache_hit)
+
+        if not search_result.resolved or search_result.best_match is None:
+            return (
+                None,
+                UnresolvedStopInfo(
+                    stop_id=stop_id,
+                    original_query=display_fallback,
+                    reason="not_found",
+                    message=(
+                        f"Không tìm thấy địa điểm phù hợp cho '{display_fallback}' tại TP.HCM. "
+                        "Bạn có thể chọn gợi ý gần nhất hoặc chạm trên bản đồ."
+                    ),
+                    is_start=False,
+                    is_end=False,
+                    candidates=search_result.candidates,
+                ),
+            )
+
+        if _is_ambiguous_direct_geocode(search_result):
+            return (
+                None,
+                UnresolvedStopInfo(
+                    stop_id=stop_id,
+                    original_query=display_fallback,
+                    reason="ambiguous",
+                    message=(
+                        f"Có nhiều địa điểm trùng hoặc gần giống '{display_fallback}'. "
+                        "Vui lòng chọn đúng địa điểm hoặc chạm trên bản đồ."
+                    ),
+                    is_start=False,
+                    is_end=False,
+                    candidates=search_result.candidates,
+                ),
+            )
+
+        match = search_result.best_match
+        return (
+            ResolvedStopDraft(
+                id=f"place-{match.id}" if match.id is not None else stop_id,
+                label=match.name or display_fallback,
+                lat=match.lat,
+                lng=match.lng,
+                is_start=False,
+                is_end=False,
+                confidence=match.confidence,
+                source=match.source,
+                address=match.address,
+            ),
+            None,
+        )
 
     async def _release_read_transaction(self) -> None:
         in_tx = getattr(self._session, "in_transaction", None)

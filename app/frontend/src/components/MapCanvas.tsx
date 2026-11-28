@@ -527,16 +527,20 @@ export function MapCanvas({
             <p className="font-semibold text-brand">
               {mapPickTarget.kind === 'directions_origin'
                 ? 'Chạm vào bản đồ để chọn điểm xuất phát'
-                : 'Chạm vào bản đồ để chọn vị trí'}
+                : mapPickTarget.kind === 'add_stop_pin'
+                  ? 'Chạm vào bản đồ để chọn điểm ghé mới'
+                  : 'Chạm vào bản đồ để chọn vị trí'}
             </p>
             <p className="truncate text-body text-muted">
               {mapPickTarget.kind === 'directions_origin'
                 ? `Điểm đến: ${mapPickTarget.destination.name}`
-                : mapPickTarget.kind === 'unresolved'
+                : mapPickTarget.kind === 'add_stop_pin'
                   ? `Đang chọn cho: ${mapPickTarget.labelHint}`
-                  : mapPickTarget.kind === 'start'
-                    ? 'Chọn điểm xuất phát mới'
-                    : 'Thêm một điểm dừng mới'}
+                  : mapPickTarget.kind === 'unresolved'
+                    ? `Đang chọn cho: ${mapPickTarget.labelHint}`
+                    : mapPickTarget.kind === 'start'
+                      ? 'Chọn điểm xuất phát mới'
+                      : 'Thêm một điểm dừng mới'}
             </p>
           </div>
           <button

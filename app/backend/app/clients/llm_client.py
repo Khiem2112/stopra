@@ -29,8 +29,10 @@ from app.core.llm_providers import (
 from app.schemas.prompt_parser import (
     MAX_TRIP_STOPS,
     MIN_TRIP_STOPS,
+    LLMAddStopParseResult,
     LLMAttemptTrace,
     LLMParseResult,
+    ParsedAddStopIntent,
     ParsedTripIntent,
 )
 
@@ -67,6 +69,31 @@ Rules:
 - If the user says to return to the start point (e.g. "quay lại điểm xuất phát"), set "return_to_start" to true and "end" to null.
 - Return JSON only without markdown prose."""
 
+ADD_STOP_SYSTEM_PROMPT = """You are a structured follow-up stop-insertion assistant for Stopra in Ho Chi Minh City, Vietnam.
+Extract a user's Vietnamese or English request to add ONE stop to an existing active route into strictly valid JSON matching this schema:
+{
+  "intent": "add_stop",
+  "stop": StopIntent,
+  "position": "before_end" | "before_stop" | "after_stop",
+  "reference_stop_query": string | null
+}
+
+The StopIntent object may ONLY contain these fields:
+- "kind": one of "current_location", "direct_query", "category_near_landmark"
+- "query": string or null (required for "direct_query"; normalized HCMC address or landmark name)
+- "category": string or null (required for "category_near_landmark", e.g. "cafe", "gas_station", "pharmacy", "atm", "restaurant", "hospital", "convenience_store")
+- "landmark_query": string or null (required for "category_near_landmark", e.g. "Nhà thờ Đức Bà")
+- "radius_meters": integer from 100 to 5000 (default 1000)
+- "original_text": string or null (original user phrase for the new stop)
+
+Rules:
+- NEVER include latitude, longitude, coordinates, distances, durations, or any extra keys.
+- If the user chats in Vietnamese (with or without diacritics), ALWAYS reply using proper Vietnamese with full diacritics (tiếng Việt có dấu) for all Vietnamese text in the response (such as "query", "landmark_query", "original_text", and "reference_stop_query"), and NEVER use unaccented Vietnamese (tiếng Việt không dấu).
+- Use "before_end" and set "reference_stop_query" to null when the user does not name a relative reference stop (e.g. "Ghé Landmark 81 nữa", "Thêm Landmark 81", "Cho ghé thêm Landmark 81").
+- Use "before_stop" and put the referenced stop name in "reference_stop_query" when the user says before a stop (e.g. "Ghé Landmark 81 trước khi đến Suối Tiên" -> position: "before_stop", reference_stop_query: "Suối Tiên").
+- Use "after_stop" and put the referenced stop name in "reference_stop_query" when the user says after a stop (e.g. "Thêm Bảo tàng Chứng tích Chiến tranh sau Nhà thờ Đức Bà" -> position: "after_stop", reference_stop_query: "Nhà thờ Đức Bà").
+- Return JSON only without markdown prose."""
+
 
 class LLMErrorCode(StrEnum):
     """Domain error codes raised by the LLM stop-extraction client."""
@@ -92,7 +119,7 @@ def _truncate_trace_text(value: str | None, *, api_key: str | None = None) -> st
 
 @dataclass(frozen=True)
 class _ParsedPayloadOutcome:
-    intent: ParsedTripIntent | None
+    intent: ParsedTripIntent | ParsedAddStopIntent | None
     raw_content: str | None
     outcome: str
     error_detail: str | None = None
@@ -173,7 +200,12 @@ def _extract_converse_message_content(response_body: Any) -> str | None:
     return "\n".join(text_parts)
 
 
-def _build_request_payload(provider: LLMProviderConfig, user_prompt: str) -> dict[str, Any]:
+def _build_request_payload(
+    provider: LLMProviderConfig,
+    user_prompt: str,
+    *,
+    system_prompt: str = SYSTEM_PROMPT,
+) -> dict[str, Any]:
     safe_params = {
         key: value
         for key, value in provider.params.items()
@@ -183,7 +215,7 @@ def _build_request_payload(provider: LLMProviderConfig, user_prompt: str) -> dic
         **safe_params,
         "model": provider.model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
         "response_format": {"type": "json_object"},
@@ -191,7 +223,10 @@ def _build_request_payload(provider: LLMProviderConfig, user_prompt: str) -> dic
 
 
 def _build_converse_request_payload(
-    provider: LLMProviderConfig, user_prompt: str
+    provider: LLMProviderConfig,
+    user_prompt: str,
+    *,
+    system_prompt: str = SYSTEM_PROMPT,
 ) -> dict[str, Any]:
     inference_config: dict[str, Any] = {}
     if "temperature" in provider.params:
@@ -202,7 +237,7 @@ def _build_converse_request_payload(
         inference_config["topP"] = provider.params["top_p"]
 
     payload: dict[str, Any] = {
-        "system": [{"text": SYSTEM_PROMPT}],
+        "system": [{"text": system_prompt}],
         "messages": [
             {"role": "user", "content": [{"text": user_prompt}]},
         ],
@@ -213,13 +248,35 @@ def _build_converse_request_payload(
 
 
 def _resolve_endpoint_and_payload(
-    provider: LLMProviderConfig, user_prompt: str
+    provider: LLMProviderConfig,
+    user_prompt: str,
+    *,
+    system_prompt: str = SYSTEM_PROMPT,
 ) -> tuple[str, dict[str, Any]]:
     if provider.api_protocol == "bedrock_converse":
         encoded_model = quote(provider.model, safe="")
         endpoint = f"{provider.base_url}/model/{encoded_model}/converse"
-        return endpoint, _build_converse_request_payload(provider, user_prompt)
-    return f"{provider.base_url}/chat/completions", _build_request_payload(provider, user_prompt)
+        return endpoint, _build_converse_request_payload(
+            provider,
+            user_prompt,
+            system_prompt=system_prompt,
+        )
+    return f"{provider.base_url}/chat/completions", _build_request_payload(
+        provider,
+        user_prompt,
+        system_prompt=system_prompt,
+    )
+
+
+def _format_add_stop_user_prompt(
+    prompt: str,
+    existing_stop_labels: Sequence[str],
+) -> str:
+    clean_labels = [label.strip() for label in existing_stop_labels if label and label.strip()]
+    if not clean_labels:
+        return prompt
+    route_context = " -> ".join(clean_labels)
+    return f"Active route stops (in order): {route_context}\nUser request: {prompt}"
 
 
 class LLMClient:
@@ -295,26 +352,82 @@ class LLMClient:
             )
 
         if self._http_client is not None:
-            return await self._execute_provider_chain(
+            result = await self._execute_provider_chain(
                 client=self._http_client,
                 prompt=cleaned_prompt,
+                system_prompt=SYSTEM_PROMPT,
+                schema_kind="trip",
                 request_id=request_id,
             )
+            assert isinstance(result, LLMParseResult)
+            return result
 
         async with httpx.AsyncClient() as transient_client:
-            return await self._execute_provider_chain(
+            result = await self._execute_provider_chain(
                 client=transient_client,
                 prompt=cleaned_prompt,
+                system_prompt=SYSTEM_PROMPT,
+                schema_kind="trip",
                 request_id=request_id,
             )
+            assert isinstance(result, LLMParseResult)
+            return result
+
+    async def parse_add_stop_prompt(
+        self,
+        prompt: str,
+        *,
+        existing_stop_labels: Sequence[str] = (),
+        request_id: str | None = None,
+    ) -> LLMAddStopParseResult:
+        """Extract a strict ParsedAddStopIntent across active providers in order."""
+        cleaned_prompt = prompt.strip()
+        if not cleaned_prompt:
+            raise LLMParserError(
+                code=LLMErrorCode.EMPTY_PROMPT,
+                message="Add-stop prompt cannot be empty.",
+                status_code=422,
+            )
+
+        if not self._providers:
+            raise LLMParserError(
+                code=LLMErrorCode.CONFIG_ERROR,
+                message="No active LLM providers are configured.",
+                status_code=503,
+            )
+
+        formatted_prompt = _format_add_stop_user_prompt(cleaned_prompt, existing_stop_labels)
+        if self._http_client is not None:
+            result = await self._execute_provider_chain(
+                client=self._http_client,
+                prompt=formatted_prompt,
+                system_prompt=ADD_STOP_SYSTEM_PROMPT,
+                schema_kind="add_stop",
+                request_id=request_id,
+            )
+            assert isinstance(result, LLMAddStopParseResult)
+            return result
+
+        async with httpx.AsyncClient() as transient_client:
+            result = await self._execute_provider_chain(
+                client=transient_client,
+                prompt=formatted_prompt,
+                system_prompt=ADD_STOP_SYSTEM_PROMPT,
+                schema_kind="add_stop",
+                request_id=request_id,
+            )
+            assert isinstance(result, LLMAddStopParseResult)
+            return result
 
     async def _execute_provider_chain(
         self,
         *,
         client: httpx.AsyncClient,
         prompt: str,
+        system_prompt: str,
+        schema_kind: str,
         request_id: str | None,
-    ) -> LLMParseResult:
+    ) -> LLMParseResult | LLMAddStopParseResult:
         started_at = self._clock_fn()
         deadline = started_at + self._total_timeout_seconds
         attempted_invalid_schema = 0
@@ -357,6 +470,8 @@ class LLMClient:
                 provider=provider,
                 api_key=api_key.strip(),
                 prompt=prompt,
+                system_prompt=system_prompt,
+                schema_kind=schema_kind,
                 started_at=started_at,
                 deadline=deadline,
                 request_id=request_id,
@@ -402,12 +517,18 @@ class LLMClient:
         provider: LLMProviderConfig,
         api_key: str,
         prompt: str,
+        system_prompt: str,
+        schema_kind: str,
         started_at: float,
         deadline: float,
         request_id: str | None,
         attempts_out: list[LLMAttemptTrace],
-    ) -> tuple[str, LLMParseResult | None]:
-        endpoint, payload = _resolve_endpoint_and_payload(provider, prompt)
+    ) -> tuple[str, LLMParseResult | LLMAddStopParseResult | None]:
+        endpoint, payload = _resolve_endpoint_and_payload(
+            provider,
+            prompt,
+            system_prompt=system_prompt,
+        )
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -554,6 +675,7 @@ class LLMClient:
             parse_outcome = self._parse_response_payload(
                 response=response,
                 provider=provider,
+                schema_kind=schema_kind,
                 request_id=request_id,
             )
             redacted_raw = _truncate_trace_text(parse_outcome.raw_content, api_key=api_key)
@@ -583,6 +705,27 @@ class LLMClient:
                 return ("invalid_schema", None)
 
             latency_ms = round(max(0.0, (self._clock_fn() - started_at) * 1000.0), 2)
+            if isinstance(parse_outcome.intent, ParsedAddStopIntent):
+                logger.info(
+                    "llm_add_stop_parse_succeeded",
+                    provider=provider.name,
+                    model=provider.model,
+                    position=parse_outcome.intent.position,
+                    latency_ms=latency_ms,
+                    request_id=request_id,
+                )
+                return (
+                    "ok",
+                    LLMAddStopParseResult(
+                        intent=parse_outcome.intent,
+                        provider_name=provider.name,
+                        model=provider.model,
+                        latency_ms=latency_ms,
+                        raw_response=redacted_raw,
+                        attempts=list(attempts_out),
+                    ),
+                )
+
             logger.info(
                 "llm_parse_succeeded",
                 provider=provider.name,
@@ -642,6 +785,7 @@ class LLMClient:
         *,
         response: httpx.Response,
         provider: LLMProviderConfig,
+        schema_kind: str,
         request_id: str | None,
     ) -> _ParsedPayloadOutcome:
         try:
@@ -694,7 +838,11 @@ class LLMClient:
             )
 
         try:
-            parsed = ParsedTripIntent.model_validate(structured_payload)
+            parsed: ParsedTripIntent | ParsedAddStopIntent = (
+                ParsedAddStopIntent.model_validate(structured_payload)
+                if schema_kind == "add_stop"
+                else ParsedTripIntent.model_validate(structured_payload)
+            )
             return _ParsedPayloadOutcome(
                 intent=parsed,
                 raw_content=raw_content,

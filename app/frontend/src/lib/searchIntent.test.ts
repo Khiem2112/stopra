@@ -172,6 +172,53 @@ describe('classifySearchIntent', () => {
       kind: 'route_plan',
       extensionHint: 'add_stop_to_route',
     });
+
+    expect(
+      classifySearchIntent('Ghé Landmark 81 nữa', { hasActiveRoute: true }),
+    ).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'add_stop_to_route',
+    });
+
+    expect(
+      classifySearchIntent('Thêm Bảo tàng Chứng tích Chiến tranh sau Nhà thờ Đức Bà', {
+        hasActiveRoute: true,
+      }),
+    ).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'add_stop_to_route',
+    });
+
+    expect(
+      classifySearchIntent('Cho ghé thêm Landmark 81', { hasActiveRoute: true }),
+    ).toMatchObject({
+      kind: 'route_plan',
+      extensionHint: 'add_stop_to_route',
+    });
+
+    // Full new-route prompts remain normal route_plan even while a route is active.
+    const fullNewRoute = classifySearchIntent('Từ Chợ Bến Thành đến Suối Tiên', {
+      hasActiveRoute: true,
+    });
+    expect(fullNewRoute).toEqual({
+      kind: 'route_plan',
+      prompt: 'Từ Chợ Bến Thành đến Suối Tiên',
+      rawInput: 'Từ Chợ Bến Thành đến Suối Tiên',
+    });
+
+    // Follow-up add-stop phrasing without an active route returns guidance instead of error.
+    expect(classifySearchIntent('Thêm điểm', { hasActiveRoute: false })).toEqual({
+      kind: 'add_stop_without_route',
+      prompt: 'Thêm điểm',
+      rawInput: 'Thêm điểm',
+    });
+
+    expect(classifySearchIntent('Ghé Landmark 81 nữa', { hasActiveRoute: false })).toEqual({
+      kind: 'add_stop_without_route',
+      prompt: 'Ghé Landmark 81 nữa',
+      rawInput: 'Ghé Landmark 81 nữa',
+      suggestedPlaceQuery: 'Landmark 81',
+    });
   });
 
   it('marks genuinely unclear prompts as ambiguous so the user can choose', () => {

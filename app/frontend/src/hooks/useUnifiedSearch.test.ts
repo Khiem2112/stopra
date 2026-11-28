@@ -427,4 +427,58 @@ describe('useUnifiedSearch', () => {
       { emphasizeDirectionsFromHere: true },
     );
   });
+
+  it('dispatches follow-up add-stop prompts to onAddStopToRoute when a route is active and shows guidance when no route exists', async () => {
+    mockApi.searchPlaces.mockResolvedValueOnce({
+      query: 'Landmark 81',
+      normalized_query: 'landmark 81',
+      candidates: [LANDMARK_81],
+      resolved: true,
+      best_match: LANDMARK_81,
+      cache_hit: false,
+      needs_disambiguation: false,
+    });
+
+    const onSelectPlace = vi.fn();
+    const onPlanRoute = vi.fn();
+    const onAddStopToRoute = vi.fn();
+
+    const { result, rerender } = renderHook(
+      ({ hasActiveRoute }: { hasActiveRoute: boolean }) =>
+        useUnifiedSearch({
+          hasActiveRoute,
+          onSelectPlace,
+          onPlanRoute,
+          onAddStopToRoute,
+        }),
+      { initialProps: { hasActiveRoute: false } },
+    );
+
+    await act(async () => {
+      await result.current.submitQuery('Ghé Landmark 81 nữa');
+    });
+
+    expect(onAddStopToRoute).not.toHaveBeenCalled();
+    expect(onPlanRoute).not.toHaveBeenCalled();
+    expect(result.current.panel).toEqual({
+      kind: 'no_active_route',
+      rawInput: 'Ghé Landmark 81 nữa',
+      suggestedPlaceQuery: 'Landmark 81',
+    });
+
+    await act(async () => {
+      await result.current.choosePlaceSearchFromNoRoute();
+    });
+    expect(mockApi.searchPlaces).toHaveBeenCalledWith('Landmark 81', 5, expect.any(AbortSignal));
+    expect(onSelectPlace).toHaveBeenCalledTimes(1);
+
+    rerender({ hasActiveRoute: true });
+    await act(async () => {
+      await result.current.submitQuery('Ghé Landmark 81 nữa');
+    });
+
+    expect(onAddStopToRoute).toHaveBeenCalledWith('Ghé Landmark 81 nữa');
+    expect(onPlanRoute).not.toHaveBeenCalled();
+    expect(result.current.panel.kind).toBe('idle');
+  });
 });

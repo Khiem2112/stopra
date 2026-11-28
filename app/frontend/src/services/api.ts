@@ -1,4 +1,6 @@
 import type {
+  AddStopToRouteRequest,
+  AddStopToRouteResponse,
   CategoryNearbyResult,
   ExplicitTripPlanRequest,
   GeocodeSearchResult,
@@ -165,6 +167,17 @@ export async function planTripFromStops(
   signal?: AbortSignal,
 ): Promise<TripPlanResponse> {
   return requestJson<TripPlanResponse>('/trips/plan', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export async function addStopToRoute(
+  payload: AddStopToRouteRequest,
+  signal?: AbortSignal,
+): Promise<AddStopToRouteResponse> {
+  return requestJson<AddStopToRouteResponse>('/trips/add-stop', {
     method: 'POST',
     body: JSON.stringify(payload),
     signal,

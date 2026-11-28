@@ -496,3 +496,90 @@ async def test_osrm_invalid_boolean_distance_falls_back_instead_of_raising() -> 
     assert result.routing_mode == "fallback_haversine"
     assert result.warning is not None
 
+
+async def test_preserve_order_uses_osrm_route_endpoint_and_keeps_exact_sequence() -> None:
+    captured_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "code": "Ok",
+                "routes": [
+                    {
+                        "distance": 9120.0,
+                        "duration": 1320.0,
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": [
+                                [106.698, 10.7725],
+                                [106.7218, 10.795],
+                                [106.699, 10.7798],
+                                [106.7113, 10.8012],
+                            ],
+                        },
+                        "legs": [
+                            {"distance": 4200.0, "duration": 600.0},
+                            {"distance": 2600.0, "duration": 380.0},
+                            {"distance": 2320.0, "duration": 340.0},
+                        ],
+                    }
+                ],
+                "waypoints": [{}, {}, {}, {}],
+            },
+        )
+
+    stops = _hcmc_stops()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        service = RoutingService(
+            osrm_client=OSRMClient(base_url="http://osrm.local", http_client=http_client)
+        )
+        result = await service.plan_route(stops, pin_end=True, preserve_order=True)
+
+    assert len(captured_requests) == 1
+    assert captured_requests[0].url.path.startswith("/route/v1/driving/")
+    assert result.routing_mode == "osrm"
+    assert [stop.id for stop in result.ordered_stops] == [
+        "ben-thanh",
+        "landmark-81",
+        "notre-dame",
+        "hang-xanh",
+    ]
+    assert [stop.order_index for stop in result.ordered_stops] == [1, 2, 3, 4]
+
+
+async def test_osrm_failure_with_preserve_order_keeps_exact_sequence_and_fallback_label() -> None:
+    def outage_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("OSRM unavailable", request=request)
+
+    # Without preserve_order, nearest-neighbor from ben-thanh would visit notre-dame before landmark-81.
+    stops = _hcmc_stops()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(outage_handler)) as http_client:
+        service = RoutingService(
+            osrm_client=OSRMClient(base_url="http://osrm.local", http_client=http_client)
+        )
+        result = await service.plan_route(stops, pin_end=True, preserve_order=True)
+
+    assert result.routing_mode == "fallback_haversine"
+    assert result.warning is not None
+    assert "straight-line" in result.warning.lower()
+    assert [stop.id for stop in result.ordered_stops] == [
+        "ben-thanh",
+        "landmark-81",
+        "notre-dame",
+        "hang-xanh",
+    ]
+    assert [(leg.from_stop_id, leg.to_stop_id) for leg in result.legs] == [
+        ("ben-thanh", "landmark-81"),
+        ("landmark-81", "notre-dame"),
+        ("notre-dame", "hang-xanh"),
+    ]
+    assert result.geometry.coordinates == [
+        [106.698, 10.7725],
+        [106.7218, 10.795],
+        [106.699, 10.7798],
+        [106.7113, 10.8012],
+    ]
+
+

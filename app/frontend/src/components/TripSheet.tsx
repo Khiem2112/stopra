@@ -9,7 +9,12 @@ import {
   formatUnresolvedReason,
   getFriendlyErrorGuidance,
 } from '../lib/format';
-import type { LoadingStage, TripErrorState, TripUiStatus } from '../hooks/usePlanTrip';
+import type {
+  AddStopPendingState,
+  LoadingStage,
+  TripErrorState,
+  TripUiStatus,
+} from '../hooks/usePlanTrip';
 import type {
   CoordinateInput,
   ExplicitStopInput,
@@ -28,6 +33,7 @@ type TripSheetProps = {
   draftStops: ExplicitStopInput[];
   resolvedStopSelections: Record<string, ExplicitStopInput>;
   errorState: TripErrorState | null;
+  addStopState?: AddStopPendingState;
   gpsPosition: CoordinateInput | null;
   focusedStopId: string | null;
   isManualPanelOpen: boolean;
@@ -45,6 +51,10 @@ type TripSheetProps = {
   onSubmitDraftStops: () => void;
   onResolveWithCandidate: (unresolved: UnresolvedStopInfo, candidate: PlaceCandidate) => void;
   onResolveWithGps: (unresolved: UnresolvedStopInfo) => void;
+  onResolveAddStopWithCandidate?: (candidate: PlaceCandidate) => void;
+  onSelectAddStopPlacementOption?: (insertIndex: number) => void;
+  onRetryAddStop?: () => void;
+  onDismissAddStopState?: () => void;
   onRetry: () => void;
   onClearTrip: () => void;
 };
@@ -192,6 +202,245 @@ function UnresolvedStopCard({
   );
 }
 
+type AddStopStatusCardProps = {
+  addStopState: AddStopPendingState;
+  onResolveCandidate?: (candidate: PlaceCandidate) => void;
+  onSelectPlacementOption?: (insertIndex: number) => void;
+  onStartMapPick: (target: MapPickTarget) => void;
+  onOpenManualPanel: () => void;
+  onRetry?: () => void;
+  onDismiss?: () => void;
+};
+
+function AddStopStatusCard({
+  addStopState,
+  onResolveCandidate,
+  onSelectPlacementOption,
+  onStartMapPick,
+  onOpenManualPanel,
+  onRetry,
+  onDismiss,
+}: AddStopStatusCardProps): JSX.Element | null {
+  if (addStopState.kind === 'idle') {
+    return null;
+  }
+
+  if (addStopState.kind === 'loading') {
+    return (
+      <section
+        role="status"
+        aria-live="polite"
+        aria-label="Đang thêm điểm vào lộ trình"
+        className="pointer-events-auto rounded-2xl border border-brand-border bg-surface px-3.5 py-2.5 text-body text-brand shadow-lg backdrop-blur"
+      >
+        <p className="font-medium">{addStopState.label}</p>
+        <p className="mt-0.5 text-muted">Lộ trình hiện tại vẫn được giữ nguyên trong lúc xử lý.</p>
+      </section>
+    );
+  }
+
+  if (addStopState.kind === 'needs_placement_clarification') {
+    const info = addStopState.placementClarification;
+    return (
+      <section
+        role="status"
+        aria-live="polite"
+        aria-label="Cần làm rõ vị trí chèn điểm dừng"
+        className="pointer-events-auto max-h-[45dvh] space-y-2.5 overflow-y-auto rounded-2xl border border-warning-border bg-surface p-3 text-body shadow-lg backdrop-blur"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <span className="rounded bg-warning-soft px-1.5 py-0.5 text-body font-semibold text-warning">
+              Cần làm rõ vị trí chèn
+            </span>
+            <p className="mt-1 font-semibold text-ink">{info.message}</p>
+            <p className="mt-0.5 text-muted">
+              Lộ trình hiện tại vẫn được giữ nguyên. Chọn một vị trí chèn hợp lệ bên dưới:
+            </p>
+          </div>
+          {onDismiss ? (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Đóng làm rõ vị trí chèn"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+            >
+              <CloseIcon />
+            </button>
+          ) : null}
+        </div>
+
+        <ul className="space-y-1.5" aria-label="Vị trí chèn hợp lệ">
+          {info.options.map((option) => (
+            <li key={option.insert_index}>
+              <button
+                type="button"
+                onClick={() => onSelectPlacementOption?.(option.insert_index)}
+                className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface-muted px-3 py-2 text-left text-body font-medium text-ink transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+              >
+                <span className="min-w-0 flex-1">{option.label}</span>
+                <span className="shrink-0 text-brand">Chèn tại đây</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
+
+  if (addStopState.kind === 'needs_disambiguation') {
+    const unresolved = addStopState.unresolvedStop;
+    return (
+      <section
+        role="status"
+        aria-live="polite"
+        aria-label="Cần xác nhận điểm dừng mới"
+        className="pointer-events-auto max-h-[48dvh] space-y-2.5 overflow-y-auto rounded-2xl border border-warning-border bg-surface p-3 text-body shadow-lg backdrop-blur"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <span className="rounded bg-warning-soft px-1.5 py-0.5 text-body font-semibold text-warning">
+              {formatUnresolvedReason(unresolved.reason)}
+            </span>
+            <p className="mt-1 font-semibold text-ink">{unresolved.original_query}</p>
+            <p className="mt-0.5 text-muted">{unresolved.message}</p>
+          </div>
+          {onDismiss ? (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Đóng xác nhận điểm dừng mới"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+            >
+              <CloseIcon />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onStartMapPick({
+                kind: 'add_stop_pin',
+                labelHint: unresolved.original_query,
+                insertIndex: addStopState.insertedIndex,
+              })
+            }
+            className="min-h-11 rounded-xl border border-brand-border bg-brand-soft px-3 text-body font-semibold text-brand transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+          >
+            Chọn ghim trên bản đồ
+          </button>
+        </div>
+
+        {unresolved.candidates.length > 0 ? (
+          <div className="space-y-1.5">
+            <p className="text-body font-medium uppercase tracking-wider text-muted">
+              Gợi ý PostGIS
+            </p>
+            <ul className="space-y-1.5" aria-label="Gợi ý điểm dừng mới">
+              {unresolved.candidates.map((candidate, index) => {
+                const confidenceText = formatConfidencePercent(candidate.confidence);
+                const key =
+                  candidate.id !== null
+                    ? `${candidate.id}-${candidate.lat}-${candidate.lng}`
+                    : `${candidate.name}-${index}`;
+                return (
+                  <li key={key}>
+                    <button
+                      type="button"
+                      onClick={() => onResolveCandidate?.(candidate)}
+                      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface-muted px-3 py-2 text-left text-body transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-ink">{candidate.name}</div>
+                        {candidate.address ? (
+                          <div className="truncate text-body text-muted">{candidate.address}</div>
+                        ) : null}
+                      </div>
+                      <span className="shrink-0 text-body text-muted">
+                        {confidenceText ?? formatSourceLabel(candidate.source)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+
+        <div className="border-t border-line pt-2">
+          <p className="mb-1.5 text-body font-medium text-muted">
+            Hoặc tìm địa điểm khác trong dữ liệu PostGIS
+          </p>
+          <ManualPlaceSearch
+            initialQuery={unresolved.original_query}
+            placeholder="Nhập tên địa điểm để thêm vào lộ trình..."
+            submitLabel="Tìm"
+            onSelectCandidate={(candidate) => onResolveCandidate?.(candidate)}
+            onRequestMapPick={() =>
+              onStartMapPick({
+                kind: 'add_stop_pin',
+                labelHint: unresolved.original_query,
+                insertIndex: addStopState.insertedIndex,
+              })
+            }
+          />
+        </div>
+      </section>
+    );
+  }
+
+  const friendlyError = getFriendlyErrorGuidance(addStopState.code, addStopState.message);
+  return (
+    <section
+      role="alert"
+      aria-label="Lỗi thêm điểm vào lộ trình"
+      className="pointer-events-auto space-y-2 rounded-2xl border border-danger-border bg-danger-soft p-3 text-body text-danger shadow-lg backdrop-blur"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold text-danger">{friendlyError.headline}</p>
+          <p className="mt-1 text-danger">
+            Lộ trình hiện tại và câu nhập vẫn được giữ nguyên. {friendlyError.actionHint}
+          </p>
+        </div>
+        {onDismiss ? (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Đóng thông báo lỗi thêm điểm"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-danger-border bg-surface text-danger transition hover:bg-danger-soft-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+          >
+            <CloseIcon />
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {addStopState.canRetry && onRetry ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="min-h-11 rounded-xl bg-danger px-3.5 text-body font-semibold text-white transition hover:bg-danger-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+          >
+            Thử lại
+          </button>
+        ) : null}
+        {friendlyError.suggestManualSearch ? (
+          <button
+            type="button"
+            onClick={onOpenManualPanel}
+            className="min-h-11 rounded-xl border border-danger-border bg-surface px-3.5 text-body font-semibold text-danger transition hover:bg-danger-soft-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+          >
+            Tìm điểm thủ công
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 export function TripSheet({
   uiStatus,
   loadingStage,
@@ -199,6 +448,7 @@ export function TripSheet({
   draftStops,
   resolvedStopSelections,
   errorState,
+  addStopState = { kind: 'idle' },
   gpsPosition,
   focusedStopId,
   isManualPanelOpen,
@@ -216,6 +466,10 @@ export function TripSheet({
   onSubmitDraftStops,
   onResolveWithCandidate,
   onResolveWithGps,
+  onResolveAddStopWithCandidate,
+  onSelectAddStopPlacementOption,
+  onRetryAddStop,
+  onDismissAddStopState,
   onRetry,
   onClearTrip,
 }: TripSheetProps): JSX.Element | null {
@@ -283,36 +537,51 @@ export function TripSheet({
 
   if (showPlannedView && !isDetailOpen) {
     const isFallback = tripResponse.routing_mode === 'fallback_haversine';
+    const hasAddStopNotice = addStopState.kind !== 'idle';
     return (
-      <section
-        aria-label="Tóm tắt lộ trình"
-        className="pointer-events-auto rounded-2xl border border-line bg-surface px-3.5 py-2.5 shadow-lg backdrop-blur"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="truncate text-body font-semibold text-ink">
-              {tripResponse.stops.length} điểm dừng ·{' '}
-              {formatDistanceMeters(tripResponse.total_distance_meters)} ·{' '}
-              {formatDurationSeconds(tripResponse.total_duration_seconds)}
-            </p>
-            {isFallback ? (
-              <p className="mt-0.5 text-body font-medium text-warning">
-                Tuyến dự phòng (ước tính đường chim bay)
-              </p>
-            ) : (
-              <p className="mt-0.5 text-body text-muted">Tối ưu theo đường bộ OSRM</p>
-            )}
-          </div>
+      <div className="pointer-events-none flex flex-col gap-2">
+        {hasAddStopNotice ? (
+          <AddStopStatusCard
+            addStopState={addStopState}
+            onResolveCandidate={onResolveAddStopWithCandidate}
+            onSelectPlacementOption={onSelectAddStopPlacementOption}
+            onStartMapPick={onStartMapPick}
+            onOpenManualPanel={onOpenManualPanel}
+            onRetry={onRetryAddStop}
+            onDismiss={onDismissAddStopState}
+          />
+        ) : null}
 
-          <button
-            type="button"
-            onClick={onOpenDetail}
-            className="min-h-11 shrink-0 rounded-xl border border-brand-border bg-brand-soft px-3 text-body font-semibold text-brand transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-          >
-            Xem chi tiết
-          </button>
-        </div>
-      </section>
+        <section
+          aria-label="Tóm tắt lộ trình"
+          className="pointer-events-auto rounded-2xl border border-line bg-surface px-3.5 py-2.5 shadow-lg backdrop-blur"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate text-body font-semibold text-ink">
+                {tripResponse.stops.length} điểm dừng ·{' '}
+                {formatDistanceMeters(tripResponse.total_distance_meters)} ·{' '}
+                {formatDurationSeconds(tripResponse.total_duration_seconds)}
+              </p>
+              {isFallback ? (
+                <p className="mt-0.5 text-body font-medium text-warning">
+                  Tuyến dự phòng (ước tính đường chim bay)
+                </p>
+              ) : (
+                <p className="mt-0.5 text-body text-muted">Tối ưu theo đường bộ OSRM</p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenDetail}
+              className="min-h-11 shrink-0 rounded-xl border border-brand-border bg-brand-soft px-3 text-body font-semibold text-brand transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+            >
+              Xem chi tiết
+            </button>
+          </div>
+        </section>
+      </div>
     );
   }
 
@@ -392,6 +661,18 @@ export function TripSheet({
 
       {isBodyVisible ? (
         <div className="space-y-3 overflow-y-auto px-3.5 py-3">
+          {showPlannedView && addStopState.kind !== 'idle' ? (
+            <AddStopStatusCard
+              addStopState={addStopState}
+              onResolveCandidate={onResolveAddStopWithCandidate}
+              onSelectPlacementOption={onSelectAddStopPlacementOption}
+              onStartMapPick={onStartMapPick}
+              onOpenManualPanel={onOpenManualPanel}
+              onRetry={onRetryAddStop}
+              onDismiss={onDismissAddStopState}
+            />
+          ) : null}
+
           {friendlyError ? (
             <div
               role="alert"

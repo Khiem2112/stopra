@@ -1,11 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SelectedPlace, StopMarkerItem, TripPlanResponse } from './types/trip';
+import type {
+  AddStopToRouteResponse,
+  SelectedPlace,
+  StopMarkerItem,
+  TripPlanResponse,
+} from './types/trip';
 
 const mockApi = vi.hoisted(() => ({
   fetchBackendHealth: vi.fn(),
   planTripFromPrompt: vi.fn(),
   planTripFromStops: vi.fn(),
+  addStopToRoute: vi.fn(),
   searchPlaces: vi.fn(),
   searchPlacesNearLandmark: vi.fn(),
 }));
@@ -37,6 +43,7 @@ vi.mock('./services/api', async (importOriginal) => {
     fetchBackendHealth: mockApi.fetchBackendHealth,
     planTripFromPrompt: mockApi.planTripFromPrompt,
     planTripFromStops: mockApi.planTripFromStops,
+    addStopToRoute: mockApi.addStopToRoute,
     searchPlaces: mockApi.searchPlaces,
     searchPlacesNearLandmark: mockApi.searchPlacesNearLandmark,
   };
@@ -1035,3 +1042,624 @@ describe('Directions from current location (TASK-18)', () => {
     expect(screen.queryByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' })).toBeNull();
   });
 });
+
+describe('Add stop to active route via chat, voice, and PlaceCard (TASK-19)', () => {
+  const BEN_THANH_TO_SUOI_TIEN: TripPlanResponse = {
+    ...PLANNED_RESPONSE,
+    trip_id: 'saved-trip-bt-st',
+    stops: [
+      {
+        id: 'stop-ben-thanh',
+        label: 'Chợ Bến Thành',
+        lat: 10.7725,
+        lng: 106.698,
+        order_index: 1,
+        is_start: true,
+        is_end: false,
+        confidence: 0.99,
+        source: 'postgis_direct',
+        address: 'Lê Lợi, Quận 1',
+      },
+      {
+        id: 'stop-suoi-tien',
+        label: 'Suối Tiên',
+        lat: 10.8657,
+        lng: 106.8031,
+        order_index: 2,
+        is_start: false,
+        is_end: true,
+        confidence: 0.97,
+        source: 'postgis_direct',
+        address: '120 Xa lộ Hà Nội, Thủ Đức',
+      },
+    ],
+    total_distance_meters: 18200,
+    total_duration_seconds: 2100,
+  };
+
+  const LANDMARK_81_CANDIDATE = {
+    id: 81,
+    name: 'Landmark 81',
+    category: 'landmark',
+    address: '720A Điện Biên Phủ, Bình Thạnh',
+    lat: 10.7949,
+    lng: 106.7219,
+    confidence: 0.99,
+    distance_meters: null,
+    source: 'postgis_direct' as const,
+  };
+
+  const THREE_STOP_ADDED_RESPONSE: AddStopToRouteResponse = {
+    status: 'planned',
+    stops: [
+      BEN_THANH_TO_SUOI_TIEN.stops[0],
+      {
+        id: 'place-81',
+        label: 'Landmark 81',
+        lat: 10.7949,
+        lng: 106.7219,
+        order_index: 2,
+        is_start: false,
+        is_end: false,
+        confidence: 0.99,
+        source: 'postgis_direct',
+        address: '720A Điện Biên Phủ, Bình Thạnh',
+      },
+      {
+        ...BEN_THANH_TO_SUOI_TIEN.stops[1],
+        order_index: 3,
+      },
+    ],
+    total_distance_meters: 21400,
+    total_duration_seconds: 2580,
+    geometry: {
+      type: 'LineString' as const,
+      coordinates: [
+        [106.698, 10.7725],
+        [106.7219, 10.7949],
+        [106.8031, 10.8657],
+      ] as [number, number][],
+    },
+    legs: [
+      {
+        from_stop_id: 'stop-ben-thanh',
+        to_stop_id: 'place-81',
+        distance_meters: 5200,
+        duration_seconds: 780,
+      },
+      {
+        from_stop_id: 'place-81',
+        to_stop_id: 'stop-suoi-tien',
+        distance_meters: 16200,
+        duration_seconds: 1800,
+      },
+    ],
+    routing_mode: 'osrm' as const,
+    warning: null,
+    cache_hit: false,
+    duration_ms: 95,
+    stage_timings_ms: { llm_parse: 30, geocode: 15, routing: 50 },
+    llm_provider: 'gemini',
+    request_id: 'req-add-1',
+    inserted_index: 1,
+    added_stop_id: 'place-81',
+    resolved_new_stop: null,
+    unresolved_stop: null,
+    placement_clarification: null,
+  };
+
+  it('Criterion A & TASK-18 integration: adds stop via chat and voice onto an active route including a GPS-created route', async () => {
+    const oneShotCallbacks: PositionCallback[] = [];
+    vi.stubGlobal('isSecureContext', true);
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: vi.fn((success: PositionCallback) => {
+          oneShotCallbacks.push(success);
+        }),
+        watchPosition: vi.fn(),
+        clearWatch: vi.fn(),
+      },
+    });
+
+    try {
+      mockApi.searchPlaces.mockResolvedValueOnce({
+        query: 'Suối Tiên',
+        normalized_query: 'suoi tien',
+        candidates: [
+          {
+            id: 55,
+            name: 'Suối Tiên',
+            category: 'attraction',
+            address: '120 Xa lộ Hà Nội, Thủ Đức',
+            lat: 10.8657,
+            lng: 106.8031,
+            confidence: 0.99,
+            distance_meters: null,
+            source: 'postgis_direct',
+          },
+        ],
+        resolved: true,
+        best_match: {
+          id: 55,
+          name: 'Suối Tiên',
+          category: 'attraction',
+          address: '120 Xa lộ Hà Nội, Thủ Đức',
+          lat: 10.8657,
+          lng: 106.8031,
+          confidence: 0.99,
+          distance_meters: null,
+          source: 'postgis_direct',
+        },
+        cache_hit: false,
+        needs_disambiguation: false,
+      });
+
+      const gpsTwoStopRoute: TripPlanResponse = {
+        ...BEN_THANH_TO_SUOI_TIEN,
+        stops: [
+          {
+            id: 'origin-gps',
+            label: 'Vị trí hiện tại (GPS)',
+            lat: 10.775,
+            lng: 106.701,
+            order_index: 1,
+            is_start: true,
+            is_end: false,
+            confidence: 1,
+            source: 'gps',
+            address: null,
+          },
+          BEN_THANH_TO_SUOI_TIEN.stops[1],
+        ],
+      };
+
+      mockApi.planTripFromStops.mockResolvedValueOnce(gpsTwoStopRoute);
+      mockApi.addStopToRoute
+        .mockResolvedValueOnce({
+          ...THREE_STOP_ADDED_RESPONSE,
+          stops: [
+            gpsTwoStopRoute.stops[0],
+            THREE_STOP_ADDED_RESPONSE.stops[1],
+            THREE_STOP_ADDED_RESPONSE.stops[2],
+          ],
+        })
+        .mockResolvedValueOnce({
+          ...THREE_STOP_ADDED_RESPONSE,
+          stops: [
+            gpsTwoStopRoute.stops[0],
+            THREE_STOP_ADDED_RESPONSE.stops[1],
+            {
+              id: 'place-nd',
+              label: 'Nhà thờ Đức Bà',
+              lat: 10.7798,
+              lng: 106.699,
+              order_index: 3,
+              is_start: false,
+              is_end: false,
+              confidence: 0.99,
+              source: 'postgis_direct',
+              address: '01 Công xã Paris, Quận 1',
+            },
+            {
+              ...BEN_THANH_TO_SUOI_TIEN.stops[1],
+              order_index: 4,
+            },
+          ],
+          total_distance_meters: 24500,
+          total_duration_seconds: 2940,
+          inserted_index: 2,
+          added_stop_id: 'place-nd',
+        });
+
+      render(<App />);
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+      // Start from TASK-18 directions from current GPS location to Suối Tiên.
+      fireEvent.change(input, { target: { value: 'Suối Tiên' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+      expect(await screen.findByRole('heading', { name: 'Suối Tiên' })).toBeDefined();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Chỉ đường từ vị trí hiện tại' }));
+      oneShotCallbacks[0]({
+        timestamp: Date.now(),
+        coords: {
+          latitude: 10.775,
+          longitude: 106.701,
+          accuracy: 12,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          speed: null,
+          toJSON: () => ({}),
+        },
+        toJSON: () => ({}),
+      });
+      expect(await screen.findByLabelText('Tóm tắt lộ trình')).toBeDefined();
+
+      // Follow-up text prompt inserts Landmark 81 before Suối Tiên.
+      fireEvent.change(input, { target: { value: 'Ghé Landmark 81 trước khi đến Suối Tiên' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('3 điểm dừng');
+      });
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('21.4 km');
+      expect(mockApi.addStopToRoute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: 'Ghé Landmark 81 trước khi đến Suối Tiên',
+          current_stops: [
+            expect.objectContaining({ id: 'origin-gps', lat: 10.775, lng: 106.701 }),
+            expect.objectContaining({ id: 'stop-suoi-tien', lat: 10.8657, lng: 106.8031 }),
+          ],
+        }),
+        expect.any(AbortSignal),
+      );
+
+      // Voice follow-up prompt adds another stop using the latest 3-stop context.
+      mockSpeech.startListening.mockImplementationOnce((onTranscript: (text: string) => void) => {
+        onTranscript('Ghé Nhà thờ Đức Bà nữa.');
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Giọng nói' }));
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('4 điểm dừng');
+      });
+      expect(mockApi.addStopToRoute).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          prompt: 'Ghé Nhà thờ Đức Bà nữa.',
+          current_stops: expect.arrayContaining([
+            expect.objectContaining({ id: 'origin-gps' }),
+            expect.objectContaining({ id: 'place-81' }),
+            expect.objectContaining({ id: 'stop-suoi-tien' }),
+          ]),
+        }),
+        expect.any(AbortSignal),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('Criterion B: clarifies ambiguous or conflicting placement while keeping active route, then inserts at chosen slot', async () => {
+    mockApi.planTripFromPrompt.mockResolvedValueOnce(BEN_THANH_TO_SUOI_TIEN);
+    mockApi.addStopToRoute
+      .mockResolvedValueOnce({
+        status: 'needs_placement_clarification',
+        stops: [],
+        total_distance_meters: 0,
+        total_duration_seconds: 0,
+        geometry: null,
+        legs: [],
+        routing_mode: null,
+        warning: 'Không thể chèn trước điểm xuất phát.',
+        cache_hit: false,
+        duration_ms: 40,
+        stage_timings_ms: {},
+        llm_provider: 'gemini',
+        request_id: 'req-clarify',
+        inserted_index: null,
+        added_stop_id: null,
+        resolved_new_stop: {
+          id: 'place-81',
+          label: 'Landmark 81',
+          lat: 10.7949,
+          lng: 106.7219,
+          is_start: false,
+          is_end: false,
+          confidence: 0.99,
+          source: 'postgis_direct',
+          address: '720A Điện Biên Phủ, Bình Thạnh',
+        },
+        unresolved_stop: null,
+        placement_clarification: {
+          reason: 'reference_conflict_start',
+          reference_query: 'Chợ Bến Thành',
+          requested_position: 'before_stop',
+          message: 'Không thể chèn trước điểm xuất phát Chợ Bến Thành.',
+          matched_stop_ids: ['stop-ben-thanh'],
+          options: [{ insert_index: 1, label: 'Sau Chợ Bến Thành · Trước Suối Tiên' }],
+        },
+      })
+      .mockResolvedValueOnce(THREE_STOP_ADDED_RESPONSE);
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+    fireEvent.change(input, { target: { value: 'Từ Chợ Bến Thành đến Suối Tiên' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    await screen.findByLabelText('Tóm tắt lộ trình');
+
+    fireEvent.change(input, { target: { value: 'Ghé Landmark 81 trước Chợ Bến Thành' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    const clarifySection = await screen.findByLabelText('Cần làm rõ vị trí chèn điểm dừng');
+    expect(clarifySection.textContent).toContain('Không thể chèn trước điểm xuất phát');
+    // Active route stays rendered while clarifying.
+    expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('2 điểm dừng');
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-has-geometry')).toBe('true');
+
+    // Picking a valid placement option sends resolved coordinates + insert_index without re-calling LLM.
+    fireEvent.click(screen.getByText('Sau Chợ Bến Thành · Trước Suối Tiên'));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('3 điểm dừng');
+    });
+    expect(mockApi.addStopToRoute).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        insert_index: 1,
+        new_stop: expect.objectContaining({
+          id: 'place-81',
+          lat: 10.7949,
+          lng: 106.7219,
+        }),
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('Criterion C: handles ambiguous/not-found new stop via candidate or map pin and ignores stale responses after route switch', async () => {
+    let resolveStaleAddStop!: (value: AddStopToRouteResponse) => void;
+    const staleAddStopPromise = new Promise<AddStopToRouteResponse>((resolve) => {
+      resolveStaleAddStop = resolve;
+    });
+
+    const OTHER_ROUTE: TripPlanResponse = {
+      ...PLANNED_RESPONSE,
+      trip_id: 'route-b',
+      stops: [
+        {
+          id: 'dinh-dl',
+          label: 'Dinh Độc Lập',
+          lat: 10.7769,
+          lng: 106.6953,
+          order_index: 1,
+          is_start: true,
+          is_end: false,
+          confidence: 0.99,
+          source: 'postgis_direct',
+          address: 'Quận 1',
+        },
+        {
+          id: 'bitexco',
+          label: 'Bitexco Financial Tower',
+          lat: 10.7717,
+          lng: 106.7044,
+          order_index: 2,
+          is_start: false,
+          is_end: true,
+          confidence: 0.98,
+          source: 'postgis_direct',
+          address: 'Quận 1',
+        },
+      ],
+      total_distance_meters: 1900,
+      total_duration_seconds: 420,
+    };
+
+    mockApi.planTripFromPrompt
+      .mockResolvedValueOnce(BEN_THANH_TO_SUOI_TIEN)
+      .mockResolvedValueOnce(OTHER_ROUTE);
+
+    mockApi.addStopToRoute
+      .mockResolvedValueOnce({
+        status: 'needs_disambiguation',
+        stops: [],
+        total_distance_meters: 0,
+        total_duration_seconds: 0,
+        geometry: null,
+        legs: [],
+        routing_mode: null,
+        warning: 'Có nhiều địa điểm trùng tên.',
+        cache_hit: false,
+        duration_ms: 50,
+        stage_timings_ms: {},
+        llm_provider: 'gemini',
+        request_id: 'req-disambig',
+        inserted_index: 1,
+        added_stop_id: null,
+        resolved_new_stop: null,
+        unresolved_stop: {
+          stop_id: 'stop-added',
+          original_query: 'Highlands Coffee',
+          reason: 'ambiguous',
+          message: 'Có nhiều chi nhánh Highlands Coffee.',
+          is_start: false,
+          is_end: false,
+          candidates: [
+            {
+              id: 201,
+              name: 'Highlands Coffee Nguyễn Huệ',
+              category: 'cafe',
+              address: 'Nguyễn Huệ, Quận 1',
+              lat: 10.7745,
+              lng: 106.7035,
+              confidence: 0.95,
+              distance_meters: null,
+              source: 'postgis_direct',
+            },
+          ],
+        },
+        placement_clarification: null,
+      })
+      .mockResolvedValueOnce(THREE_STOP_ADDED_RESPONSE)
+      .mockReturnValueOnce(staleAddStopPromise);
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    fireEvent.change(input, { target: { value: 'Từ Chợ Bến Thành đến Suối Tiên' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    await screen.findByLabelText('Tóm tắt lộ trình');
+
+    // Ambiguous new stop preserves active route and allows picking a pin on the map.
+    fireEvent.change(input, { target: { value: 'Ghé Highlands Coffee nữa' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    expect(await screen.findByLabelText('Cần xác nhận điểm dừng mới')).toBeDefined();
+    expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('2 điểm dừng');
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-has-geometry')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn ghim trên bản đồ' }));
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-map-pick-active')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('3 điểm dừng');
+    });
+
+    // Now start an add-stop request that stays pending while user switches to a completely new route.
+    fireEvent.change(input, { target: { value: 'Ghé Landmark 81 nữa' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    expect(await screen.findByLabelText('Đang thêm điểm vào lộ trình')).toBeDefined();
+
+    fireEvent.change(input, { target: { value: 'Từ Dinh Độc Lập đến Bitexco' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('1.9 km');
+    });
+
+    // Late stale response from the previous route resolves now and must NOT replace the new route.
+    resolveStaleAddStop(THREE_STOP_ADDED_RESPONSE);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('1.9 km');
+    });
+    expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('2 điểm dừng');
+    expect(screen.getByRole('button', { name: 'Marker Dinh Độc Lập' })).toBeDefined();
+  });
+
+  it('Criterion D: single place search keeps active route, PlaceCard "Thêm vào lộ trình" works during AI outage, and adds to manual list when no route exists', async () => {
+    mockApi.searchPlaces.mockResolvedValue({
+      query: 'Landmark 81',
+      normalized_query: 'landmark 81',
+      candidates: [LANDMARK_81_CANDIDATE],
+      resolved: true,
+      best_match: LANDMARK_81_CANDIDATE,
+      cache_hit: false,
+      needs_disambiguation: false,
+    });
+    mockApi.planTripFromPrompt.mockResolvedValueOnce(BEN_THANH_TO_SUOI_TIEN);
+    mockApi.addStopToRoute
+      .mockRejectedValueOnce(new ApiClientError('AI tạm gián đoạn', 'LLM_UNAVAILABLE', 'req-ai-503'))
+      .mockResolvedValueOnce(THREE_STOP_ADDED_RESPONSE);
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    // Without an active route, saying "Thêm điểm" guides the user to pick stops for a new trip.
+    fireEvent.change(input, { target: { value: 'Thêm điểm' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    expect(await screen.findByLabelText('Hướng dẫn tạo lộ trình mới')).toBeDefined();
+
+    // Without an active route, searching Landmark 81 and clicking "Thêm vào lộ trình" adds to manual list.
+    fireEvent.change(input, { target: { value: 'Landmark 81' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào lộ trình' }));
+    const manualList = await screen.findByRole('list', { name: 'Danh sách điểm dừng thủ công' });
+    expect(within(manualList).getByText('Landmark 81')).toBeDefined();
+
+    // Now plan an active route, trigger AI outage on chat add-stop -> prompt & route are preserved.
+    fireEvent.change(input, { target: { value: 'Từ Chợ Bến Thành đến Suối Tiên' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    await screen.findByLabelText('Tóm tắt lộ trình');
+
+    fireEvent.change(input, { target: { value: 'Ghé Landmark 81 nữa' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    const aiAlert = await screen.findByRole('alert', { name: 'Lỗi thêm điểm vào lộ trình' });
+    expect(aiAlert.textContent).toContain('Bộ phân tích ngôn ngữ tạm thời không khả dụng.');
+    expect(input.value).toBe('Ghé Landmark 81 nữa');
+    expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('2 điểm dừng');
+
+    // Even when AI failed, searching "Landmark 81" opens PlaceCard keeping the route and "Thêm vào lộ trình" uses exact coords.
+    fireEvent.change(input, { target: { value: 'Landmark 81' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-has-geometry')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào lộ trình' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('3 điểm dừng');
+    });
+    expect(mockApi.addStopToRoute).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        new_stop: expect.objectContaining({
+          label: 'Landmark 81',
+          lat: 10.7949,
+          lng: 106.7219,
+        }),
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('Criterion E: enforces 15-stop limit before calling API, prevents duplicate in-flight submissions, and shows fallback Haversine label', async () => {
+    const fifteenStopsRoute: TripPlanResponse = {
+      ...BEN_THANH_TO_SUOI_TIEN,
+      stops: Array.from({ length: 15 }, (_, index) => ({
+        id: `stop-${index + 1}`,
+        label: `Điểm ${index + 1}`,
+        lat: 10.77 + index * 0.002,
+        lng: 106.69 + index * 0.002,
+        order_index: index + 1,
+        is_start: index === 0,
+        is_end: index === 14,
+        confidence: 0.99,
+        source: 'postgis_direct',
+        address: null,
+      })),
+    };
+
+    let resolveInFlight!: (value: AddStopToRouteResponse) => void;
+    const inFlightPromise = new Promise<AddStopToRouteResponse>((resolve) => {
+      resolveInFlight = resolve;
+    });
+
+    mockApi.planTripFromPrompt
+      .mockResolvedValueOnce(fifteenStopsRoute)
+      .mockResolvedValueOnce(BEN_THANH_TO_SUOI_TIEN);
+    mockApi.addStopToRoute.mockReturnValueOnce(inFlightPromise);
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    // Plan a 15-stop route and verify adding another stop is blocked before API call.
+    fireEvent.change(input, { target: { value: 'Từ Điểm 1 đến Điểm 15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    await screen.findByLabelText('Tóm tắt lộ trình');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào lộ trình' }));
+    const limitAlert = await screen.findByRole('alert', { name: 'Giới hạn điểm dừng' });
+    expect(limitAlert.textContent).toContain('15 điểm dừng');
+    expect(mockApi.addStopToRoute).not.toHaveBeenCalled();
+
+    // Switch to a 2-stop route and verify double-clicking "Thêm vào lộ trình" only sends one request,
+    // and OSRM fallback response renders the fallback estimate label cleanly.
+    fireEvent.change(input, { target: { value: 'Từ Chợ Bến Thành đến Suối Tiên' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tóm tắt lộ trình').textContent).toContain('2 điểm dừng');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+    const addBtn = screen.getByRole('button', { name: 'Thêm vào lộ trình' });
+    fireEvent.click(addBtn);
+    fireEvent.click(addBtn);
+    expect(mockApi.addStopToRoute).toHaveBeenCalledTimes(1);
+
+    resolveInFlight({
+      ...THREE_STOP_ADDED_RESPONSE,
+      routing_mode: 'fallback_haversine',
+      warning: 'OSRM unavailable. Showing estimated straight-line fallback.',
+    });
+
+    await waitFor(() => {
+      const summary = screen.getByLabelText('Tóm tắt lộ trình');
+      expect(summary.textContent).toContain('3 điểm dừng');
+      expect(summary.textContent).toContain('Tuyến dự phòng');
+    });
+  });
+});
+

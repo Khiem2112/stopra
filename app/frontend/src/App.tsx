@@ -5,7 +5,7 @@ import { PlaceCard } from './components/PlaceCard';
 import { PromptBar } from './components/PromptBar';
 import { TripSheet } from './components/TripSheet';
 import { useGeolocation } from './hooks/useGeolocation';
-import { usePlanTrip } from './hooks/usePlanTrip';
+import { MAX_TRIP_STOPS, usePlanTrip } from './hooks/usePlanTrip';
 import { useSpeechPrompt } from './hooks/useSpeechPrompt';
 import { useUnifiedSearch } from './hooks/useUnifiedSearch';
 import type { PlaceSelectionOptions } from './hooks/useUnifiedSearch';
@@ -13,6 +13,7 @@ import { useVisualViewportOffset } from './hooks/useVisualViewportOffset';
 import { cn } from './lib/cn';
 import {
   buildDirectionsStops,
+  createExplicitStopFromSelectedPlace,
   createSelectedPlaceFromStopMarker,
   hasValidCoordinates,
 } from './lib/mapPlace';
@@ -64,6 +65,7 @@ function StopraMapShell(): JSX.Element {
   );
   const [directionsState, setDirectionsState] =
     useState<DirectionsFromHereState>(IDLE_DIRECTIONS_STATE);
+  const [placeCardAddNotice, setPlaceCardAddNotice] = useState<string | null>(null);
   const [isTripDetailOpen, setIsTripDetailOpen] = useState(false);
   const [isMapInspectHintVisible, setIsMapInspectHintVisible] = useState(false);
   const keyboardOffsetPx = useVisualViewportOffset();
@@ -116,6 +118,8 @@ function StopraMapShell(): JSX.Element {
     draftStops,
     resolvedStopSelections,
     errorState,
+    addStopState,
+    isAddingStop,
     healthStatus,
     mapPickTarget,
     focusedStopId,
@@ -128,12 +132,20 @@ function StopraMapShell(): JSX.Element {
     cancelPlanRequest,
     submitDraftStops,
     addDraftStopFromCandidate,
+    addDraftStopFromSelectedPlace,
     addDraftStopFromGps,
     addDraftStopFromMap,
     removeDraftStop,
     setDraftStopRole,
     resolveUnresolvedWithCandidate,
     resolveUnresolvedWithCoords,
+    addStopByPrompt,
+    addExplicitStopToRoute,
+    resolveAddStopWithCandidate,
+    resolveAddStopWithCoords,
+    selectAddStopPlacementOption,
+    retryAddStop,
+    dismissAddStopState,
     retryLastRequest,
     dismissError,
     clearTrip,
@@ -142,6 +154,7 @@ function StopraMapShell(): JSX.Element {
   const handleSelectUnifiedPlace = useCallback(
     (place: SelectedPlace, options?: PlaceSelectionOptions): void => {
       resetDirectionsFlow();
+      setPlaceCardAddNotice(null);
       setMapPickTarget(null);
       setFocusedStopId(null);
       setIsTripDetailOpen(false);
@@ -157,6 +170,7 @@ function StopraMapShell(): JSX.Element {
   const handlePlanRouteFromUnifiedSearch = useCallback(
     async (prompt: string): Promise<void> => {
       resetDirectionsFlow(true);
+      setPlaceCardAddNotice(null);
       setMapPickTarget(null);
       setSelectedPlace(null);
       setIsMapInspectHintVisible(false);
@@ -165,10 +179,23 @@ function StopraMapShell(): JSX.Element {
     [resetDirectionsFlow, setMapPickTarget, submitPrompt],
   );
 
+  const handleAddStopFromUnifiedSearch = useCallback(
+    async (prompt: string): Promise<void> => {
+      resetDirectionsFlow(true);
+      setPlaceCardAddNotice(null);
+      setMapPickTarget(null);
+      setSelectedPlace(null);
+      setIsMapInspectHintVisible(false);
+      await addStopByPrompt(prompt, latestGpsPosition.current);
+    },
+    [addStopByPrompt, resetDirectionsFlow, setMapPickTarget],
+  );
+
   const unifiedSearch = useUnifiedSearch({
     hasActiveRoute: tripResponse?.status === 'planned',
     onSelectPlace: handleSelectUnifiedPlace,
     onPlanRoute: handlePlanRouteFromUnifiedSearch,
+    onAddStopToRoute: handleAddStopFromUnifiedSearch,
   });
 
   const {
@@ -179,6 +206,7 @@ function StopraMapShell(): JSX.Element {
     selectCandidate: selectUnifiedCandidate,
     choosePlaceSearchFromAmbiguous,
     chooseRoutePlanFromAmbiguous,
+    choosePlaceSearchFromNoRoute,
     retrySearch: retryUnifiedSearch,
     dismissPanel: dismissUnifiedSearchPanel,
     cancelSearch: cancelUnifiedSearch,
@@ -345,6 +373,58 @@ function StopraMapShell(): JSX.Element {
     [addDraftStopFromCandidate],
   );
 
+  const handleAddSelectedPlaceToRoute = useCallback(async (): Promise<void> => {
+    const targetPlace = selectedPlaceRef.current;
+    if (!targetPlace || !hasValidCoordinates(targetPlace.lat, targetPlace.lng)) {
+      return;
+    }
+
+    if (tripResponse?.status === 'planned') {
+      if (isAddingStop) {
+        return;
+      }
+      if (tripResponse.stops.length >= MAX_TRIP_STOPS) {
+        setPlaceCardAddNotice(
+          'Lộ trình đã đạt giới hạn tối đa 15 điểm dừng. Hãy bỏ bớt điểm trước khi thêm điểm mới.',
+        );
+        return;
+      }
+
+      const explicitStop = createExplicitStopFromSelectedPlace(targetPlace, {
+        isStart: false,
+        isEnd: false,
+      });
+      setPlaceCardAddNotice(null);
+      resetDirectionsFlow(true);
+      dismissUnifiedSearchPanel();
+      cancelListening();
+      await addExplicitStopToRoute(explicitStop);
+      setSelectedPlace((current) => (current?.id === targetPlace.id ? null : current));
+      return;
+    }
+
+    const added = addDraftStopFromSelectedPlace(targetPlace);
+    if (!added) {
+      setPlaceCardAddNotice('Danh sách thủ công đã đạt giới hạn tối đa 15 điểm dừng.');
+      return;
+    }
+    setPlaceCardAddNotice(null);
+    resetDirectionsFlow(true);
+    dismissUnifiedSearchPanel();
+    setSelectedPlace(null);
+    setIsTripDetailOpen(false);
+    setIsManualPanelOpen(true);
+  }, [
+    addDraftStopFromSelectedPlace,
+    addExplicitStopToRoute,
+    cancelListening,
+    dismissUnifiedSearchPanel,
+    isAddingStop,
+    resetDirectionsFlow,
+    setIsManualPanelOpen,
+    tripResponse,
+  ]);
+
   const handleDirectionsFromCurrentLocation = useCallback(async (): Promise<void> => {
     const targetPlace = selectedPlaceRef.current;
     if (!targetPlace || !hasValidCoordinates(targetPlace.lat, targetPlace.lng)) {
@@ -444,6 +524,16 @@ function StopraMapShell(): JSX.Element {
         void submitDraftStops(explicitStops);
         return;
       }
+      if (mapPickTarget.kind === 'add_stop_pin') {
+        if (!hasValidCoordinates(lat, lng)) {
+          return;
+        }
+        const label = `${mapPickTarget.labelHint} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        const insertIndex = mapPickTarget.insertIndex;
+        setMapPickTarget(null);
+        void resolveAddStopWithCoords(lat, lng, label, 'map_pin', insertIndex);
+        return;
+      }
       if (mapPickTarget.kind === 'unresolved') {
         const targetUnresolved = tripResponse?.unresolved_stops.find(
           (item) => item.stop_id === mapPickTarget.stopId,
@@ -471,6 +561,7 @@ function StopraMapShell(): JSX.Element {
       dismissUnifiedSearchPanel,
       mapPickTarget,
       resetDirectionsFlow,
+      resolveAddStopWithCoords,
       resolveUnresolvedWithCoords,
       setIsManualPanelOpen,
       setMapPickTarget,
@@ -486,6 +577,7 @@ function StopraMapShell(): JSX.Element {
       }
       dismissUnifiedSearchPanel();
       resetDirectionsFlow(true);
+      setPlaceCardAddNotice(null);
       setIsMapInspectHintVisible(false);
       setFocusedStopId(null);
       setIsTripDetailOpen(false);
@@ -501,6 +593,7 @@ function StopraMapShell(): JSX.Element {
       }
       dismissUnifiedSearchPanel();
       resetDirectionsFlow(true);
+      setPlaceCardAddNotice(null);
       setIsMapInspectHintVisible(false);
       setFocusedStopId(stopId);
       const marker = mapMarkers.find((item) => item.id === stopId);
@@ -514,6 +607,7 @@ function StopraMapShell(): JSX.Element {
 
   const handleClosePlaceCard = useCallback((): void => {
     resetDirectionsFlow(true);
+    setPlaceCardAddNotice(null);
     if (selectedPlace?.origin === 'route_stop') {
       setFocusedStopId(null);
     }
@@ -560,6 +654,7 @@ function StopraMapShell(): JSX.Element {
     [gpsPosition, requestLocation, resolveUnresolvedWithCoords],
   );
 
+  const hasActiveRoute = tripResponse?.status === 'planned';
   const showActiveGpsBanner =
     !mapPickTarget && !isMapInspectHintVisible && (gps.isTracking || gps.trackingStatus === 'error');
   const gpsBannerWarning = gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error';
@@ -568,6 +663,9 @@ function StopraMapShell(): JSX.Element {
     selectedPlace !== null && !mapPickTarget && !isManualPanelOpen && !hasActiveSearchPanel;
   const canPlanDirectionsFromPlace =
     selectedPlace !== null && hasValidCoordinates(selectedPlace.lat, selectedPlace.lng);
+  const canAddPlaceToRoute =
+    canPlanDirectionsFromPlace &&
+    !(selectedPlace.origin === 'route_stop' && hasActiveRoute);
   const isDirectionsLocating =
     selectedPlace !== null &&
     directionsState.status === 'locating' &&
@@ -579,7 +677,15 @@ function StopraMapShell(): JSX.Element {
   const isDirectionsEmphasized =
     selectedPlace !== null && emphasizedDirectionsPlaceId === selectedPlace.id;
 
-  const placeCardNotice = !canPlanDirectionsFromPlace ? null : isDirectionsLocating ? (
+  const placeCardNotice = !canPlanDirectionsFromPlace ? null : placeCardAddNotice ? (
+    <div
+      role="alert"
+      aria-label="Giới hạn điểm dừng"
+      className="rounded-xl border border-warning-border bg-warning-soft px-3 py-2 text-body font-medium text-warning"
+    >
+      {placeCardAddNotice}
+    </div>
+  ) : isDirectionsLocating ? (
     <div
       role="status"
       aria-live="polite"
@@ -635,20 +741,32 @@ function StopraMapShell(): JSX.Element {
 
   const placeCardActions =
     canPlanDirectionsFromPlace && !isDirectionsError ? (
-      <button
-        type="button"
-        onClick={() => void handleDirectionsFromCurrentLocation()}
-        disabled={isDirectionsLocating}
-        data-emphasized={isDirectionsEmphasized ? 'true' : 'false'}
-        className={cn(
-          'min-h-11 flex-1 basis-[200px] rounded-xl px-3.5 py-2 text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60',
-          isDirectionsEmphasized
-            ? 'bg-brand text-white shadow-sm hover:bg-brand-hover'
-            : 'border border-brand-border bg-brand-soft text-brand hover:bg-surface-hover',
-        )}
-      >
-        Chỉ đường từ vị trí hiện tại
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() => void handleDirectionsFromCurrentLocation()}
+          disabled={isDirectionsLocating || isAddingStop}
+          data-emphasized={isDirectionsEmphasized ? 'true' : 'false'}
+          className={cn(
+            'min-h-11 flex-1 basis-[180px] rounded-xl px-3.5 py-2 text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60',
+            isDirectionsEmphasized
+              ? 'bg-brand text-white shadow-sm hover:bg-brand-hover'
+              : 'border border-brand-border bg-brand-soft text-brand hover:bg-surface-hover',
+          )}
+        >
+          Chỉ đường từ vị trí hiện tại
+        </button>
+        {canAddPlaceToRoute ? (
+          <button
+            type="button"
+            onClick={() => void handleAddSelectedPlaceToRoute()}
+            disabled={isAddingStop || isDirectionsLocating}
+            className="min-h-11 flex-1 basis-[160px] rounded-xl border border-line bg-surface-muted px-3.5 py-2 text-body font-semibold text-ink transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isAddingStop ? 'Đang thêm...' : 'Thêm vào lộ trình'}
+          </button>
+        ) : null}
+      </>
     ) : null;
 
   const showTripSheet =
@@ -757,6 +875,7 @@ function StopraMapShell(): JSX.Element {
             draftStops={draftStops}
             resolvedStopSelections={resolvedStopSelections}
             errorState={errorState}
+            addStopState={addStopState}
             gpsPosition={gpsPosition}
             focusedStopId={focusedStopId}
             isManualPanelOpen={isManualPanelOpen}
@@ -781,6 +900,16 @@ function StopraMapShell(): JSX.Element {
             }}
             onResolveWithCandidate={handleResolveWithCandidate}
             onResolveWithGps={handleResolveWithGps}
+            onResolveAddStopWithCandidate={(candidate) => {
+              void resolveAddStopWithCandidate(candidate);
+            }}
+            onSelectAddStopPlacementOption={(insertIndex) => {
+              void selectAddStopPlacementOption(insertIndex);
+            }}
+            onRetryAddStop={() => {
+              void retryAddStop();
+            }}
+            onDismissAddStopState={dismissAddStopState}
             onRetry={() => void retryLastRequest()}
             onClearTrip={() => {
               cancelListening();
@@ -814,9 +943,12 @@ function StopraMapShell(): JSX.Element {
           healthStatus={healthStatus}
           searchPanel={searchPanel}
           isPlaceSearching={isPlaceSearching}
+          isAddingStop={isAddingStop}
           onSelectSearchCandidate={selectUnifiedCandidate}
           onChoosePlaceSearch={() => void choosePlaceSearchFromAmbiguous()}
           onChooseRoutePlan={chooseRoutePlanFromAmbiguous}
+          onChoosePlaceFromNoRoute={() => void choosePlaceSearchFromNoRoute()}
+          onOpenManualFromSearch={handleOpenManualPanel}
           onRetryPlaceSearch={() => void retryUnifiedSearch()}
           onPickPlaceOnMap={handlePickPlaceOnMap}
           onDismissSearchPanel={dismissUnifiedSearchPanel}

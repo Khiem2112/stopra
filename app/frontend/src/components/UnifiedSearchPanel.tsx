@@ -14,6 +14,8 @@ type UnifiedSearchPanelProps = {
   onSelectCandidate: (candidate: PlaceCandidate) => void;
   onChoosePlaceSearch: () => void;
   onChooseRoutePlan: () => void;
+  onChoosePlaceFromNoRoute?: () => void;
+  onOpenManualPanel?: () => void;
   onRetrySearch: () => void;
   onEditQuery: () => void;
   onPickOnMap: () => void;
@@ -25,6 +27,8 @@ export function UnifiedSearchPanel({
   onSelectCandidate,
   onChoosePlaceSearch,
   onChooseRoutePlan,
+  onChoosePlaceFromNoRoute,
+  onOpenManualPanel,
   onRetrySearch,
   onEditQuery,
   onPickOnMap,
@@ -47,6 +51,65 @@ export function UnifiedSearchPanel({
           : panel.mode === 'nearby'
             ? `Đang tìm địa điểm cho "${panel.query}" trong dữ liệu PostGIS...`
             : `Đang tìm "${panel.query}" trong dữ liệu PostGIS...`}
+      </section>
+    );
+  }
+
+  if (panel.kind === 'no_active_route') {
+    return (
+      <section
+        role="status"
+        aria-live="polite"
+        aria-label="Hướng dẫn tạo lộ trình mới"
+        className="mb-2 rounded-2xl border border-brand-border bg-surface p-3 text-body shadow-xl backdrop-blur"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-semibold text-ink">
+              Chưa có lộ trình đang hiển thị để thêm điểm dừng.
+            </p>
+            <p className="mt-1 text-muted">
+              Hãy chọn các điểm cho chuyến đi mới bằng cách tìm địa điểm, chạm trên bản đồ hoặc mở
+              danh sách điểm dừng thủ công.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Đóng hướng dẫn tạo lộ trình mới"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {panel.suggestedPlaceQuery && onChoosePlaceFromNoRoute ? (
+            <button
+              type="button"
+              onClick={onChoosePlaceFromNoRoute}
+              className="min-h-11 rounded-xl bg-brand px-3 text-body font-semibold text-white transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+            >
+              Tìm &ldquo;{panel.suggestedPlaceQuery}&rdquo;
+            </button>
+          ) : null}
+          {onOpenManualPanel ? (
+            <button
+              type="button"
+              onClick={onOpenManualPanel}
+              className="min-h-11 rounded-xl border border-brand-border bg-brand-soft px-3 text-body font-semibold text-brand transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+            >
+              Chọn điểm cho chuyến mới
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onPickOnMap}
+            className="min-h-11 rounded-xl border border-line bg-surface-muted px-3 text-body font-semibold text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+          >
+            Chạm trên bản đồ
+          </button>
+        </div>
       </section>
     );
   }

@@ -7,9 +7,15 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app.clients.llm_client import SYSTEM_PROMPT, LLMClient, LLMErrorCode, LLMParserError
+from app.clients.llm_client import (
+    ADD_STOP_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+    LLMClient,
+    LLMErrorCode,
+    LLMParserError,
+)
 from app.core.llm_providers import LLM_PROVIDERS, load_active_providers
-from app.schemas.prompt_parser import ParsedStopIntent, ParsedTripIntent
+from app.schemas.prompt_parser import ParsedAddStopIntent, ParsedStopIntent, ParsedTripIntent
 
 
 def _openai_json_response(payload: dict[str, Any], status_code: int = 200) -> httpx.Response:
@@ -821,3 +827,140 @@ async def test_bedrock_converse_permanent_error_falls_back_to_openai_provider() 
     ]
     assert result.provider_name == "gemini"
     assert result.intent.total_stop_count == 2
+
+
+def test_add_stop_schema_rejects_fabricated_coordinates_and_missing_reference() -> None:
+    with pytest.raises(ValidationError) as coord_exc:
+        ParsedAddStopIntent.model_validate(
+            {
+                "intent": "add_stop",
+                "stop": {
+                    "kind": "direct_query",
+                    "query": "Landmark 81",
+                    "lat": 10.7949,
+                    "lng": 106.7219,
+                },
+                "position": "before_end",
+                "reference_stop_query": None,
+            }
+        )
+    assert "extra_forbidden" in {err["type"] for err in coord_exc.value.errors()}
+
+    with pytest.raises(ValidationError):
+        ParsedAddStopIntent.model_validate(
+            {
+                "intent": "add_stop",
+                "stop": {"kind": "direct_query", "query": "Landmark 81"},
+                "position": "before_stop",
+                "reference_stop_query": None,
+            }
+        )
+
+    defaulted = ParsedAddStopIntent.model_validate(
+        {
+            "intent": "add_stop",
+            "stop": {"kind": "direct_query", "query": "Landmark 81"},
+            "position": None,
+            "reference_stop_query": "Suối Tiên",
+        }
+    )
+    assert defaulted.position == "before_end"
+    assert defaulted.reference_stop_query is None
+
+
+async def test_parse_add_stop_prompt_extracts_relative_and_default_positions() -> None:
+    captured_payloads: list[dict[str, Any]] = []
+    responses = [
+        {
+            "intent": "add_stop",
+            "stop": {
+                "kind": "direct_query",
+                "query": "Landmark 81",
+                "original_text": "Landmark 81",
+            },
+            "position": "before_stop",
+            "reference_stop_query": "Suối Tiên",
+        },
+        {
+            "intent": "add_stop",
+            "stop": {
+                "kind": "direct_query",
+                "query": "Landmark 81",
+                "original_text": "Landmark 81",
+            },
+            "position": "before_end",
+            "reference_stop_query": None,
+        },
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_payloads.append(json.loads(request.content.decode("utf-8")))
+        return _openai_json_response(responses[len(captured_payloads) - 1])
+
+    providers = [_make_provider("gemini", "https://primary.test/v1", "TEST_GEMINI_KEY")]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = LLMClient(
+            providers=providers,
+            http_client=http_client,
+            env_getter=lambda name: "secret-key" if name == "TEST_GEMINI_KEY" else None,
+        )
+        before_result = await client.parse_add_stop_prompt(
+            "Ghé Landmark 81 trước khi đến Suối Tiên",
+            existing_stop_labels=["Chợ Bến Thành", "Suối Tiên"],
+            request_id="req-add-1",
+        )
+        default_result = await client.parse_add_stop_prompt(
+            "Ghé Landmark 81 nữa",
+            existing_stop_labels=["Chợ Bến Thành", "Suối Tiên"],
+            request_id="req-add-2",
+        )
+
+    assert len(captured_payloads) == 2
+    assert captured_payloads[0]["messages"][0]["content"] == ADD_STOP_SYSTEM_PROMPT
+    assert "Chợ Bến Thành -> Suối Tiên" in captured_payloads[0]["messages"][1]["content"]
+    assert "10." not in captured_payloads[0]["messages"][1]["content"]
+
+    assert before_result.intent.intent == "add_stop"
+    assert before_result.intent.stop.query == "Landmark 81"
+    assert before_result.intent.position == "before_stop"
+    assert before_result.intent.reference_stop_query == "Suối Tiên"
+
+    assert default_result.intent.position == "before_end"
+    assert default_result.intent.reference_stop_query is None
+
+
+async def test_parse_add_stop_prompt_rejects_coordinates_and_handles_outage() -> None:
+    def fabricated_handler(request: httpx.Request) -> httpx.Response:
+        return _openai_json_response(
+            {
+                "intent": "add_stop",
+                "stop": {"kind": "direct_query", "query": "Landmark 81", "lat": 10.79},
+                "position": "before_end",
+                "reference_stop_query": None,
+            }
+        )
+
+    providers = [_make_provider("gemini", "https://primary.test/v1", "KEY_1", max_retries=0)]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fabricated_handler)) as http_client:
+        client = LLMClient(
+            providers=providers,
+            http_client=http_client,
+            env_getter=lambda _: "secret-key",
+        )
+        with pytest.raises(LLMParserError) as exc_info:
+            await client.parse_add_stop_prompt("Ghé Landmark 81 nữa")
+    assert exc_info.value.code == LLMErrorCode.INVALID_SCHEMA
+
+    def outage_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code=503, text="Upstream down")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(outage_handler)) as http_client:
+        client = LLMClient(
+            providers=providers,
+            http_client=http_client,
+            env_getter=lambda _: "secret-key",
+        )
+        with pytest.raises(LLMParserError) as outage_exc:
+            await client.parse_add_stop_prompt("Ghé Landmark 81 nữa")
+    assert outage_exc.value.code == LLMErrorCode.UNAVAILABLE
+

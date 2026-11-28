@@ -31,6 +31,12 @@ export type SearchIntent =
       destinationHint?: string;
     }
   | {
+      kind: 'add_stop_without_route';
+      prompt: string;
+      rawInput: string;
+      suggestedPlaceQuery?: string;
+    }
+  | {
       kind: 'ambiguous';
       rawInput: string;
       cleanedQuery: string;
@@ -201,7 +207,13 @@ const VISIT_AND_CONTINUE_PATTERN =
   /\bghe\s+.+?(?:,|;|\b(?:roi|sau do|den|toi|ve|qua)\b)\s*\S+/;
 
 const FOLLOW_UP_ADD_STOP_PATTERN =
-  /(?:\bthem\s+.+?\s+vao\s+(?:tuyen|lo trinh|chuyen di)\b|\bghe\s+.+?\s+(?:nua|them)\b|\bghe\s+.+?\s+(?:truoc khi|sau khi)\s+(?:den|toi|ve|qua)\s+\S+)/;
+  /^(?:(?:cho(?:\s+toi|\s+minh)?|muon|can|hay|giup(?:\s+toi|\s+minh)?)\s+)?(?:(?:them|chen|bo sung)\b|(?:ghe|qua|di)\s+them\s+\S+|(?:ghe|qua)\s+.+?\s+(?:nua|them)(?:\s+(?:nhe|nha|di|voi|duoc khong))?$|(?:ghe|qua)\s+.+?\s+(?:truoc|sau)(?:\s+khi(?:\s+(?:den|toi|ve|qua|roi|di))?)?\s+\S+|ghe\s+(?:them\s+)?(?:mot\s+)?diem\b)|(?:\b(?:them|bo sung)\s+.+?\s+vao\s+(?:tuyen|lo trinh|chuyen di)\b)|^(?:please\s+)?(?:add|insert)\s+(?:a\s+)?(?:stop\b|.+?\s+(?:to\s+(?:the\s+)?(?:route|trip)|before\s+\S+|after\s+\S+))/;
+
+const FULL_ROUTE_START_PREFIX_PATTERN =
+  /^(?:xuat phat|bat dau|khoi hanh|tu\s+\S+|di\s+tu\s+\S+|chay\s+tu\s+\S+|chi duong|dan duong|tim duong|duong di|lap lo trinh|toi uu lo trinh|len lo trinh|tao lo trinh|from\s+\S+)/;
+
+const BARE_ADD_STOP_PLACEHOLDER_PATTERN =
+  /^(?:diem|diem dung|diem ghe|mot diem|mot diem dung|mot diem ghe|stop|a stop)(?:\s+(?:moi|nua|them|vao\s+(?:tuyen|lo trinh|chuyen di)))?$/;
 
 const SINGLE_ACTION_PREFIXES: readonly (readonly string[])[] = [
   ['muon', 'di', 'den'],
@@ -441,6 +453,44 @@ function looksLikeMultipleAmbiguousSegments(cleaned: string): boolean {
   return conjunctionIndex >= 2 || normWords.length - conjunctionIndex - 1 >= 2;
 }
 
+function extractSuggestedPlaceFromAddStop(cleaned: string): string | undefined {
+  let candidate = cleaned;
+  candidate = candidate.replace(
+    /^(?:(?:cho(?:\s+tôi|\s+mình|\s+toi|\s+minh)?|muốn|muon|cần|can|hãy|hay|giúp(?:\s+tôi|\s+mình|\s+toi|\s+minh)?)\s+)?(?:thêm|them|chèn|chen|bổ sung|bo sung|ghé thêm|ghe them|ghé|ghe|qua thêm|qua them|qua|đi thêm|di them|please\s+add|add|insert)\s+/i,
+    '',
+  );
+  candidate = candidate.replace(
+    /^(?:một\s+|mot\s+)?(?:điểm dừng|diem dung|điểm ghé|diem ghe|điểm|diem|stop)\s+/i,
+    '',
+  );
+  candidate = candidate.replace(
+    /\s+(?:vào|vao)\s+(?:tuyến|tuyen|lộ trình|lo trinh|chuyến đi|chuyen di).*$/i,
+    '',
+  );
+  candidate = candidate.replace(
+    /\s+(?:trước|truoc|sau)(?:\s+khi(?:\s+(?:đến|den|tới|toi|về|ve|qua|rời|roi|đi|di))?)?\s+.+$/i,
+    '',
+  );
+  candidate = candidate.replace(
+    /\s+(?:nữa|nua|thêm|them)(?:\s+(?:nhé|nhe|nha|đi|di|với|voi|được không|duoc khong))?$/i,
+    '',
+  );
+  candidate = candidate.replace(
+    /\s+(?:to\s+(?:the\s+)?(?:route|trip)|before\s+.+|after\s+.+)$/i,
+    '',
+  );
+  candidate = cleanQueryText(candidate);
+  const normalizedCandidate = normalizeIntentText(candidate);
+  if (
+    !normalizedCandidate ||
+    BARE_ADD_STOP_PLACEHOLDER_PATTERN.test(normalizedCandidate) ||
+    SELF_REFERENTIAL_LANDMARKS.has(normalizedCandidate)
+  ) {
+    return undefined;
+  }
+  return candidate;
+}
+
 export function classifySearchIntent(
   rawInput: string,
   context: SearchIntentContext = {},
@@ -452,6 +502,35 @@ export function classifySearchIntent(
   }
 
   const normalized = normalizeIntentText(cleaned);
+
+  const isExplicitNewRoute =
+    hasArrowSeparatedStops(cleaned) ||
+    FULL_ROUTE_START_PREFIX_PATTERN.test(normalized) ||
+    EXPLICIT_DIRECTIONS_PREFIX_PATTERN.test(normalized) ||
+    ROUTE_ORIGIN_DEST_PATTERN.test(normalized) ||
+    ENGLISH_ORIGIN_DEST_PATTERN.test(normalized) ||
+    MULTI_STOP_SEQUENCE_PATTERN.test(normalized);
+
+  const matchesFollowUpAddStop =
+    !isExplicitNewRoute && FOLLOW_UP_ADD_STOP_PATTERN.test(normalized);
+
+  if (matchesFollowUpAddStop) {
+    if (context.hasActiveRoute) {
+      return {
+        kind: 'route_plan',
+        prompt: trimmed,
+        rawInput,
+        extensionHint: 'add_stop_to_route',
+      };
+    }
+    const suggestedPlaceQuery = extractSuggestedPlaceFromAddStop(cleaned);
+    return {
+      kind: 'add_stop_without_route',
+      prompt: trimmed,
+      rawInput,
+      ...(suggestedPlaceQuery ? { suggestedPlaceQuery } : {}),
+    };
+  }
 
   const isMultiStopPrompt =
     hasArrowSeparatedStops(cleaned) ||
@@ -468,9 +547,6 @@ export function classifySearchIntent(
       ROUTE_ORIGIN_DEST_PATTERN.test(normalized) ||
       ENGLISH_ORIGIN_DEST_PATTERN.test(normalized));
 
-  const isFollowUpAddStop =
-    Boolean(context.hasActiveRoute) && FOLLOW_UP_ADD_STOP_PATTERN.test(normalized);
-
   if (
     isMultiStopPrompt ||
     EXPLICIT_DIRECTIONS_PREFIX_PATTERN.test(normalized) ||
@@ -479,9 +555,7 @@ export function classifySearchIntent(
   ) {
     const extensionHint: SearchIntentExtensionHint | undefined = isDirectionsFromHere
       ? 'directions_from_here'
-      : isFollowUpAddStop
-        ? 'add_stop_to_route'
-        : undefined;
+      : undefined;
 
     return {
       kind: 'route_plan',

@@ -13,6 +13,7 @@ MIN_TRIP_STOPS = 2
 MAX_TRIP_STOPS = 15
 
 StopIntentKind = Literal["current_location", "direct_query", "category_near_landmark"]
+AddStopPosition = Literal["before_end", "before_stop", "after_stop"]
 
 
 class ParsedStopIntent(BaseModel):
@@ -137,6 +138,57 @@ class LLMParseResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     intent: ParsedTripIntent
+    provider_name: str
+    model: str
+    latency_ms: float = Field(ge=0.0)
+    raw_response: str | None = None
+    attempts: list[LLMAttemptTrace] = Field(default_factory=list)
+
+
+class ParsedAddStopIntent(BaseModel):
+    """Structured coordinate-free intent for inserting one stop into an active route."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    intent: Literal["add_stop"] = "add_stop"
+    stop: ParsedStopIntent
+    position: AddStopPosition = "before_end"
+    reference_stop_query: str | None = Field(
+        default=None,
+        description="Optional existing stop name referenced in relative placement.",
+    )
+
+    @field_validator("position", mode="before")
+    @classmethod
+    def default_null_position(cls, value: Any) -> Any:
+        return "before_end" if value is None else value
+
+    @field_validator("reference_stop_query", mode="before")
+    @classmethod
+    def normalize_blank_reference_stop_query(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else None
+        return value
+
+    @model_validator(mode="after")
+    def validate_relative_position(self) -> Self:
+        if self.position in ("before_stop", "after_stop") and not self.reference_stop_query:
+            raise ValueError(
+                "Relative position 'before_stop' or 'after_stop' requires a non-empty "
+                "'reference_stop_query'."
+            )
+        if self.position == "before_end":
+            self.reference_stop_query = None
+        return self
+
+
+class LLMAddStopParseResult(BaseModel):
+    """Successful LLM extraction outcome for adding a stop to an active route."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent: ParsedAddStopIntent
     provider_name: str
     model: str
     latency_ms: float = Field(ge=0.0)

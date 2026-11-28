@@ -171,6 +171,13 @@ export function getFriendlyErrorGuidance(code: string | null, fallbackMessage: s
         actionHint: 'Vui lòng chờ vài giây rồi thử lại. Nội dung bạn đã nhập vẫn được giữ nguyên.',
         suggestManualSearch: false,
       };
+    case 'MAX_TRIP_STOPS_EXCEEDED':
+      return {
+        headline: 'Lộ trình đã đạt giới hạn tối đa 15 điểm dừng.',
+        actionHint:
+          'Vui lòng mở danh sách chỉnh sửa để bỏ bớt điểm dừng trước khi thêm điểm mới.',
+        suggestManualSearch: true,
+      };
     case 'LLM_STOP_COUNT_OUT_OF_RANGE':
     case 'INVALID_TRIP_STOPS':
       return {

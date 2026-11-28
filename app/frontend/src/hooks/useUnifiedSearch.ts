@@ -47,6 +47,11 @@ export type UnifiedSearchPanelState =
       rawInput: string;
       placeQuery: string;
       reason: AmbiguousIntentReason;
+    }
+  | {
+      kind: 'no_active_route';
+      rawInput: string;
+      suggestedPlaceQuery?: string;
     };
 
 type RetryableSearchAction =
@@ -63,6 +68,7 @@ export type UseUnifiedSearchOptions = {
   hasActiveRoute: boolean;
   onSelectPlace: (place: SelectedPlace, options?: PlaceSelectionOptions) => void;
   onPlanRoute: (prompt: string) => void | Promise<void>;
+  onAddStopToRoute?: (prompt: string) => void | Promise<void>;
   debounceMs?: number;
 };
 
@@ -74,6 +80,7 @@ export type UseUnifiedSearchResult = {
   selectCandidate: (candidate: PlaceCandidate) => void;
   choosePlaceSearchFromAmbiguous: () => Promise<void>;
   chooseRoutePlanFromAmbiguous: () => void;
+  choosePlaceSearchFromNoRoute: () => Promise<void>;
   retrySearch: () => Promise<void>;
   dismissPanel: () => void;
   cancelSearch: () => void;
@@ -95,6 +102,7 @@ export function useUnifiedSearch({
   hasActiveRoute,
   onSelectPlace,
   onPlanRoute,
+  onAddStopToRoute,
   debounceMs = DEFAULT_AUTOCOMPLETE_DEBOUNCE_MS,
 }: UseUnifiedSearchOptions): UseUnifiedSearchResult {
   const [panel, setPanel] = useState<UnifiedSearchPanelState>({ kind: 'idle' });
@@ -112,6 +120,9 @@ export function useUnifiedSearch({
 
   const onPlanRouteRef = useRef(onPlanRoute);
   onPlanRouteRef.current = onPlanRoute;
+
+  const onAddStopToRouteRef = useRef(onAddStopToRoute);
+  onAddStopToRouteRef.current = onAddStopToRoute;
 
   const panelRef = useRef(panel);
   panelRef.current = panel;
@@ -367,7 +378,11 @@ export function useUnifiedSearch({
         hasActiveRoute: hasActiveRouteRef.current,
       });
 
-      if (intent.kind === 'route_plan' || intent.kind === 'ambiguous') {
+      if (
+        intent.kind === 'route_plan' ||
+        intent.kind === 'ambiguous' ||
+        intent.kind === 'add_stop_without_route'
+      ) {
         setPanel({ kind: 'idle' });
         return;
       }
@@ -409,7 +424,24 @@ export function useUnifiedSearch({
         hasActiveRoute: hasActiveRouteRef.current,
       });
 
+      if (intent.kind === 'add_stop_without_route') {
+        setPanel({
+          kind: 'no_active_route',
+          rawInput: trimmed,
+          ...(intent.suggestedPlaceQuery
+            ? { suggestedPlaceQuery: intent.suggestedPlaceQuery }
+            : {}),
+        });
+        return;
+      }
+
       if (intent.kind === 'route_plan') {
+        if (intent.extensionHint === 'add_stop_to_route' && onAddStopToRouteRef.current) {
+          setPanel({ kind: 'idle' });
+          await onAddStopToRouteRef.current(intent.prompt);
+          return;
+        }
+
         if (intent.extensionHint === 'directions_from_here' && intent.destinationHint) {
           const nearbyDest = extractCategoryNearLandmark(intent.destinationHint);
           if (nearbyDest) {
@@ -493,6 +525,19 @@ export function useUnifiedSearch({
     void onPlanRouteRef.current(rawPrompt);
   }, [clearPendingWork, panel]);
 
+  const choosePlaceSearchFromNoRoute = useCallback(async (): Promise<void> => {
+    if (panel.kind !== 'no_active_route' || !panel.suggestedPlaceQuery) {
+      return;
+    }
+    const targetQuery = panel.suggestedPlaceQuery;
+    const nearby = extractCategoryNearLandmark(targetQuery);
+    if (nearby) {
+      await executeNearbySearch(nearby.category, nearby.landmark, cleanQueryText(targetQuery), false);
+      return;
+    }
+    await executeDirectSearch(targetQuery, false);
+  }, [executeDirectSearch, executeNearbySearch, panel]);
+
   const retrySearch = useCallback(async (): Promise<void> => {
     const action = lastRetryActionRef.current;
     if (!action) {
@@ -519,6 +564,7 @@ export function useUnifiedSearch({
     selectCandidate,
     choosePlaceSearchFromAmbiguous,
     chooseRoutePlanFromAmbiguous,
+    choosePlaceSearchFromNoRoute,
     retrySearch,
     dismissPanel,
     cancelSearch,

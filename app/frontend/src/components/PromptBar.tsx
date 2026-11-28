@@ -30,9 +30,12 @@ type PromptBarProps = {
   healthStatus: HealthStatus | null;
   searchPanel?: UnifiedSearchPanelState;
   isPlaceSearching?: boolean;
+  isAddingStop?: boolean;
   onSelectSearchCandidate?: (candidate: PlaceCandidate) => void;
   onChoosePlaceSearch?: () => void;
   onChooseRoutePlan?: () => void;
+  onChoosePlaceFromNoRoute?: () => void;
+  onOpenManualFromSearch?: () => void;
   onRetryPlaceSearch?: () => void;
   onPickPlaceOnMap?: () => void;
   onDismissSearchPanel?: () => void;
@@ -59,9 +62,12 @@ export function PromptBar({
   healthStatus,
   searchPanel,
   isPlaceSearching = false,
+  isAddingStop = false,
   onSelectSearchCandidate,
   onChoosePlaceSearch,
   onChooseRoutePlan,
+  onChoosePlaceFromNoRoute,
+  onOpenManualFromSearch,
   onRetryPlaceSearch,
   onPickPlaceOnMap,
   onDismissSearchPanel,
@@ -74,6 +80,7 @@ export function PromptBar({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const isLoading = uiStatus === 'loading' || isPlaceSearching;
+  const isPromptBusy = isLoading || isAddingStop;
   const hasPromptContent = promptText.trim().length > 0;
   const isRecording = speechStatus === 'recording';
   const isRequestingMic = speechStatus === 'requesting';
@@ -232,6 +239,8 @@ export function PromptBar({
           onSelectCandidate={onSelectSearchCandidate}
           onChoosePlaceSearch={onChoosePlaceSearch}
           onChooseRoutePlan={onChooseRoutePlan}
+          onChoosePlaceFromNoRoute={onChoosePlaceFromNoRoute}
+          onOpenManualPanel={onOpenManualFromSearch}
           onRetrySearch={onRetryPlaceSearch}
           onEditQuery={handleEditQueryFromPanel}
           onPickOnMap={onPickPlaceOnMap}
@@ -310,7 +319,7 @@ export function PromptBar({
                     key={sample.id}
                     type="button"
                     onClick={() => handleSelectSamplePrompt(sample.prompt)}
-                    disabled={isLoading}
+                    disabled={isPromptBusy}
                     className="min-h-11 w-full rounded-xl border border-line bg-surface-muted px-3 py-2 text-left text-body text-ink transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {sample.title}
