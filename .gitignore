@@ -20,6 +20,11 @@ node_modules/
 app/frontend/dist/
 .vite/
 *.tsbuildinfo
+app/frontend/**/*.test.ts
+app/frontend/**/*.test.tsx
+app/frontend/**/*.spec.ts
+app/frontend/**/*.spec.tsx
+app/frontend/**/__tests__/
 
 # Geospatial & OSRM Artifacts (large binary extracts)
 data/osm/*.osm.pbf
