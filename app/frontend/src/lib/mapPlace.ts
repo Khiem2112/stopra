@@ -1,5 +1,5 @@
 import { formatPlaceCategoryLabel } from './format';
-import type { SelectedPlace, StopMarkerItem } from '../types/trip';
+import type { PlaceCandidate, SelectedPlace, StopMarkerItem } from '../types/trip';
 
 export type MapRenderedFeatureLike = {
   id?: string | number;
@@ -212,5 +212,23 @@ export function createSelectedPlaceFromStopMarker(marker: StopMarkerItem): Selec
     isStart: marker.isStart,
     isEnd: marker.isEnd,
     confidence: marker.confidence ?? null,
+  };
+}
+
+export function createSelectedPlaceFromCandidate(candidate: PlaceCandidate): SelectedPlace {
+  return {
+    id:
+      candidate.id !== null
+        ? `search-${candidate.id}`
+        : `search-${candidate.lat.toFixed(5)}-${candidate.lng.toFixed(5)}`,
+    name: candidate.name,
+    address: candidate.address,
+    category: formatPlaceCategoryLabel(candidate.category),
+    lat: candidate.lat,
+    lng: candidate.lng,
+    origin: 'search_result',
+    isRecognized: true,
+    source: candidate.source,
+    confidence: candidate.confidence,
   };
 }

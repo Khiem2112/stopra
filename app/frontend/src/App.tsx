@@ -7,6 +7,7 @@ import { TripSheet } from './components/TripSheet';
 import { useGeolocation } from './hooks/useGeolocation';
 import { usePlanTrip } from './hooks/usePlanTrip';
 import { useSpeechPrompt } from './hooks/useSpeechPrompt';
+import { useUnifiedSearch } from './hooks/useUnifiedSearch';
 import { useVisualViewportOffset } from './hooks/useVisualViewportOffset';
 import { cn } from './lib/cn';
 import { createSelectedPlaceFromStopMarker } from './lib/mapPlace';
@@ -43,6 +44,7 @@ function StopraMapShell(): JSX.Element {
   const [gpsRecenterRequest, setGpsRecenterRequest] = useState<CoordinateInput & { nonce: number }>();
   const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
   const [isTripDetailOpen, setIsTripDetailOpen] = useState(false);
+  const [isMapInspectHintVisible, setIsMapInspectHintVisible] = useState(false);
   const keyboardOffsetPx = useVisualViewportOffset();
 
   const {
@@ -93,8 +95,49 @@ function StopraMapShell(): JSX.Element {
     resolveUnresolvedWithCandidate,
     resolveUnresolvedWithCoords,
     retryLastRequest,
+    dismissError,
     clearTrip,
   } = usePlanTrip();
+
+  const handleSelectUnifiedPlace = useCallback(
+    (place: SelectedPlace): void => {
+      setFocusedStopId(null);
+      setIsTripDetailOpen(false);
+      setIsManualPanelOpen(false);
+      setIsMapInspectHintVisible(false);
+      dismissError();
+      setSelectedPlace(place);
+    },
+    [dismissError, setFocusedStopId, setIsManualPanelOpen],
+  );
+
+  const handlePlanRouteFromUnifiedSearch = useCallback(
+    async (prompt: string): Promise<void> => {
+      setSelectedPlace(null);
+      setIsMapInspectHintVisible(false);
+      await submitPrompt(prompt, latestGpsPosition.current);
+    },
+    [submitPrompt],
+  );
+
+  const unifiedSearch = useUnifiedSearch({
+    hasActiveRoute: tripResponse?.status === 'planned',
+    onSelectPlace: handleSelectUnifiedPlace,
+    onPlanRoute: handlePlanRouteFromUnifiedSearch,
+  });
+
+  const {
+    panel: searchPanel,
+    isSearching: isPlaceSearching,
+    handleInputChange: handleUnifiedInputChange,
+    submitQuery: submitUnifiedQuery,
+    selectCandidate: selectUnifiedCandidate,
+    choosePlaceSearchFromAmbiguous,
+    chooseRoutePlanFromAmbiguous,
+    retrySearch: retryUnifiedSearch,
+    dismissPanel: dismissUnifiedSearchPanel,
+    cancelSearch: cancelUnifiedSearch,
+  } = unifiedSearch;
 
   const previousTripResponseRef = useRef<TripPlanResponse | null>(null);
   useEffect(() => {
@@ -123,6 +166,19 @@ function StopraMapShell(): JSX.Element {
     }
   }, [gps.trackedPosition, gpsPosition]);
 
+  const handleUnifiedSubmit = useCallback(
+    (rawText: string, source: 'text' | 'voice'): void => {
+      if (source === 'text') {
+        cancelListening();
+      }
+      cancelPlanRequest();
+      setPromptText(rawText);
+      setIsMapInspectHintVisible(false);
+      void submitUnifiedQuery(rawText);
+    },
+    [cancelListening, cancelPlanRequest, setPromptText, submitUnifiedQuery],
+  );
+
   const handleToggleSpeech = useCallback((): void => {
     if (speechStatus === 'recording') {
       stopListening();
@@ -133,42 +189,63 @@ function StopraMapShell(): JSX.Element {
       return;
     }
     cancelPlanRequest();
+    cancelUnifiedSearch();
     startListening((transcript) => {
-      setSelectedPlace(null);
-      void submitPrompt(transcript, latestGpsPosition.current);
+      handleUnifiedSubmit(transcript, 'voice');
     });
   }, [
     cancelListening,
     cancelPlanRequest,
+    cancelUnifiedSearch,
+    handleUnifiedSubmit,
     speechStatus,
     startListening,
     stopListening,
-    submitPrompt,
   ]);
+
+  const handlePromptChange = useCallback(
+    (value: string): void => {
+      setPromptText(value);
+      setIsMapInspectHintVisible(false);
+      handleUnifiedInputChange(value);
+    },
+    [handleUnifiedInputChange, setPromptText],
+  );
 
   const handleSubmitPrompt = useCallback(
     (overridePrompt?: string): void => {
-      cancelListening();
-      setSelectedPlace(null);
-      void submitPrompt(overridePrompt, gpsPosition);
+      const targetText = overridePrompt ?? promptText;
+      handleUnifiedSubmit(targetText, 'text');
     },
-    [cancelListening, gpsPosition, submitPrompt],
+    [handleUnifiedSubmit, promptText],
   );
+
+  const handlePickPlaceOnMap = useCallback((): void => {
+    dismissUnifiedSearchPanel();
+    setSelectedPlace(null);
+    setIsTripDetailOpen(false);
+    setIsManualPanelOpen(false);
+    setIsMapInspectHintVisible(true);
+  }, [dismissUnifiedSearchPanel, setIsManualPanelOpen]);
 
   const handleToggleManualPanel = useCallback((): void => {
     const nextOpen = !isManualPanelOpen;
     setIsManualPanelOpen(nextOpen);
     if (nextOpen) {
+      dismissUnifiedSearchPanel();
+      setIsMapInspectHintVisible(false);
       setSelectedPlace(null);
       setIsTripDetailOpen(false);
     }
-  }, [isManualPanelOpen, setIsManualPanelOpen]);
+  }, [dismissUnifiedSearchPanel, isManualPanelOpen, setIsManualPanelOpen]);
 
   const handleOpenManualPanel = useCallback((): void => {
+    dismissUnifiedSearchPanel();
+    setIsMapInspectHintVisible(false);
     setSelectedPlace(null);
     setIsTripDetailOpen(false);
     setIsManualPanelOpen(true);
-  }, [setIsManualPanelOpen]);
+  }, [dismissUnifiedSearchPanel, setIsManualPanelOpen]);
 
   const handleStartMapPick = useCallback(
     (target: MapPickTarget): void => {
@@ -240,11 +317,13 @@ function StopraMapShell(): JSX.Element {
       if (mapPickTarget) {
         return;
       }
+      dismissUnifiedSearchPanel();
+      setIsMapInspectHintVisible(false);
       setFocusedStopId(null);
       setIsTripDetailOpen(false);
       setSelectedPlace(place);
     },
-    [mapPickTarget, setFocusedStopId],
+    [dismissUnifiedSearchPanel, mapPickTarget, setFocusedStopId],
   );
 
   const handleSelectMarker = useCallback(
@@ -252,6 +331,8 @@ function StopraMapShell(): JSX.Element {
       if (mapPickTarget) {
         return;
       }
+      dismissUnifiedSearchPanel();
+      setIsMapInspectHintVisible(false);
       setFocusedStopId(stopId);
       const marker = mapMarkers.find((item) => item.id === stopId);
       if (marker) {
@@ -259,7 +340,7 @@ function StopraMapShell(): JSX.Element {
         setSelectedPlace(createSelectedPlaceFromStopMarker(marker));
       }
     },
-    [mapMarkers, mapPickTarget, setFocusedStopId],
+    [dismissUnifiedSearchPanel, mapMarkers, mapPickTarget, setFocusedStopId],
   );
 
   const handleClosePlaceCard = useCallback((): void => {
@@ -309,15 +390,17 @@ function StopraMapShell(): JSX.Element {
   );
 
   const showActiveGpsBanner =
-    !mapPickTarget && (gps.isTracking || gps.trackingStatus === 'error');
+    !mapPickTarget && !isMapInspectHintVisible && (gps.isTracking || gps.trackingStatus === 'error');
   const gpsBannerWarning = gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error';
-  const showPlaceCard = selectedPlace !== null && !mapPickTarget && !isManualPanelOpen;
+  const hasActiveSearchPanel = searchPanel.kind !== 'idle';
+  const showPlaceCard =
+    selectedPlace !== null && !mapPickTarget && !isManualPanelOpen && !hasActiveSearchPanel;
   const showTripSheet =
     !mapPickTarget &&
-    (!showPlaceCard ||
+    ((!showPlaceCard && !hasActiveSearchPanel) ||
       isManualPanelOpen ||
       uiStatus === 'needs_disambiguation' ||
-      uiStatus === 'error' ||
+      (uiStatus === 'error' && !hasActiveSearchPanel) ||
       uiStatus === 'loading');
 
   return (
@@ -337,6 +420,25 @@ function StopraMapShell(): JSX.Element {
         onSelectMarker={handleSelectMarker}
         onInspectMapPlace={handleInspectMapPlace}
       />
+
+      {isMapInspectHintVisible && !mapPickTarget ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto absolute inset-x-3 top-3 z-20 mx-auto flex max-w-md items-center justify-between gap-2 rounded-xl border border-brand-border bg-surface px-3.5 py-2 text-body text-ink shadow-md backdrop-blur md:left-[448px] md:right-6"
+        >
+          <p className="min-w-0 font-medium text-ink">
+            Chạm vào một vị trí trên bản đồ để xem địa điểm.
+          </p>
+          <button
+            type="button"
+            onClick={() => setIsMapInspectHintVisible(false)}
+            className="min-h-11 shrink-0 rounded-lg border border-line bg-surface-muted px-3 text-body font-semibold text-ink hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+          >
+            Đóng
+          </button>
+        </div>
+      ) : null}
 
       {showActiveGpsBanner ? (
         <div
@@ -410,6 +512,8 @@ function StopraMapShell(): JSX.Element {
             onSetDraftStopRole={setDraftStopRole}
             onSubmitDraftStops={() => {
               cancelListening();
+              dismissUnifiedSearchPanel();
+              setIsMapInspectHintVisible(false);
               setSelectedPlace(null);
               void submitDraftStops();
             }}
@@ -418,6 +522,8 @@ function StopraMapShell(): JSX.Element {
             onRetry={() => void retryLastRequest()}
             onClearTrip={() => {
               cancelListening();
+              dismissUnifiedSearchPanel();
+              setIsMapInspectHintVisible(false);
               setSelectedPlace(null);
               setIsTripDetailOpen(false);
               clearTrip();
@@ -427,7 +533,7 @@ function StopraMapShell(): JSX.Element {
 
         <PromptBar
           promptText={promptText}
-          onPromptChange={setPromptText}
+          onPromptChange={handlePromptChange}
           onSubmitPrompt={handleSubmitPrompt}
           uiStatus={uiStatus}
           loadingStage={loadingStage}
@@ -442,6 +548,14 @@ function StopraMapShell(): JSX.Element {
           isManualPanelOpen={isManualPanelOpen}
           onToggleManualPanel={handleToggleManualPanel}
           healthStatus={healthStatus}
+          searchPanel={searchPanel}
+          isPlaceSearching={isPlaceSearching}
+          onSelectSearchCandidate={selectUnifiedCandidate}
+          onChoosePlaceSearch={() => void choosePlaceSearchFromAmbiguous()}
+          onChooseRoutePlan={chooseRoutePlanFromAmbiguous}
+          onRetryPlaceSearch={() => void retryUnifiedSearch()}
+          onPickPlaceOnMap={handlePickPlaceOnMap}
+          onDismissSearchPanel={dismissUnifiedSearchPanel}
         />
       </div>
     </main>

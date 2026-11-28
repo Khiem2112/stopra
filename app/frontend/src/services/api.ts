@@ -1,4 +1,5 @@
 import type {
+  CategoryNearbyResult,
   ExplicitTripPlanRequest,
   GeocodeSearchResult,
   HealthStatus,
@@ -124,6 +125,25 @@ export async function searchPlaces(
     limit: String(limit),
   });
   return requestJson<GeocodeSearchResult>(`/geocode?${params.toString()}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export async function searchPlacesNearLandmark(
+  category: string,
+  landmark: string,
+  radiusMeters = 1000,
+  limit = 5,
+  signal?: AbortSignal,
+): Promise<CategoryNearbyResult> {
+  const params = new URLSearchParams({
+    category: category.trim(),
+    landmark: landmark.trim(),
+    radius_meters: String(radiusMeters),
+    limit: String(limit),
+  });
+  return requestJson<CategoryNearbyResult>(`/geocode?${params.toString()}`, {
     method: 'GET',
     signal,
   });

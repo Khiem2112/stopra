@@ -7,6 +7,13 @@ const mockApi = vi.hoisted(() => ({
   planTripFromPrompt: vi.fn(),
   planTripFromStops: vi.fn(),
   searchPlaces: vi.fn(),
+  searchPlacesNearLandmark: vi.fn(),
+}));
+
+const mockSpeech = vi.hoisted(() => ({
+  startListening: vi.fn(),
+  stopListening: vi.fn(),
+  cancelListening: vi.fn(),
 }));
 
 type MockMapProps = {
@@ -31,8 +38,21 @@ vi.mock('./services/api', async (importOriginal) => {
     planTripFromPrompt: mockApi.planTripFromPrompt,
     planTripFromStops: mockApi.planTripFromStops,
     searchPlaces: mockApi.searchPlaces,
+    searchPlacesNearLandmark: mockApi.searchPlacesNearLandmark,
   };
 });
+
+vi.mock('./hooks/useSpeechPrompt', () => ({
+  useSpeechPrompt: () => ({
+    isSupported: true,
+    status: 'idle' as const,
+    error: null,
+    useBrowserFallback: false,
+    startListening: mockSpeech.startListening,
+    stopListening: mockSpeech.stopListening,
+    cancelListening: mockSpeech.cancelListening,
+  }),
+}));
 
 vi.mock('./components/MapCanvas', () => ({
   MapCanvas: (props: MockMapProps) => {
@@ -339,5 +359,287 @@ describe('Stopra map-first mobile layout (TASK-16)', () => {
     await waitFor(() => {
       expect(screen.getByText('Shared Page demo-token')).toBeDefined();
     });
+  });
+});
+
+describe('Unified place and route search (TASK-17)', () => {
+  it('opens PlaceCard for a confident single place via text and voice without calling route planning, while preserving active route', async () => {
+    mockApi.planTripFromPrompt.mockResolvedValueOnce(PLANNED_RESPONSE);
+    mockApi.searchPlaces.mockResolvedValue({
+      query: 'Landmark 81',
+      normalized_query: 'landmark 81',
+      candidates: [
+        {
+          id: 81,
+          name: 'Landmark 81',
+          category: 'landmark',
+          address: '720A Điện Biên Phủ, Bình Thạnh',
+          lat: 10.7949,
+          lng: 106.7219,
+          confidence: 0.99,
+          distance_meters: null,
+          source: 'postgis_direct',
+        },
+      ],
+      resolved: true,
+      best_match: {
+        id: 81,
+        name: 'Landmark 81',
+        category: 'landmark',
+        address: '720A Điện Biên Phủ, Bình Thạnh',
+        lat: 10.7949,
+        lng: 106.7219,
+        confidence: 0.99,
+        distance_meters: null,
+        source: 'postgis_direct',
+      },
+      cache_hit: false,
+      needs_disambiguation: false,
+    });
+
+    render(<App />);
+
+    // First plan an active route
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+    fireEvent.change(input, {
+      target: { value: 'Từ Chợ Bến Thành, ghé Nhà thờ Đức Bà rồi đến Landmark 81' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    await screen.findByLabelText('Tóm tắt lộ trình');
+    expect(mockApi.planTripFromPrompt).toHaveBeenCalledTimes(1);
+
+    // Now search a single place via text while route is active
+    fireEvent.change(input, { target: { value: 'Landmark 81' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(screen.getByText('720A Điện Biên Phủ, Bình Thạnh')).toBeDefined();
+    expect(mockApi.planTripFromPrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-has-geometry')).toBe('true');
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-marker-count')).toBe('2');
+
+    // Close card and verify route summary returns
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng thẻ địa điểm' }));
+    expect(screen.getByLabelText('Tóm tắt lộ trình')).toBeDefined();
+
+    // Same single place via voice transcript goes through the exact same place search branch
+    mockSpeech.startListening.mockImplementationOnce((onTranscript: (text: string) => void) => {
+      onTranscript('Landmark 81.');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Giọng nói' }));
+
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(input.value).toBe('Landmark 81.');
+    expect(mockApi.planTripFromPrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('mock-map-canvas').getAttribute('data-has-geometry')).toBe('true');
+  });
+
+  it('shows PostGIS candidate list for ambiguous duplicate place names and category-near-landmark queries without calling route planning', async () => {
+    mockApi.searchPlaces.mockResolvedValueOnce({
+      query: 'Highlands Coffee',
+      normalized_query: 'highlands coffee',
+      candidates: [
+        {
+          id: 101,
+          name: 'Highlands Coffee',
+          category: 'cafe',
+          address: '07 Công trường Lam Sơn, Quận 1',
+          lat: 10.7768,
+          lng: 106.7031,
+          confidence: 0.98,
+          distance_meters: null,
+          source: 'postgis_direct',
+        },
+        {
+          id: 102,
+          name: 'Highlands Coffee',
+          category: 'cafe',
+          address: '720A Điện Biên Phủ, Bình Thạnh',
+          lat: 10.7949,
+          lng: 106.7219,
+          confidence: 0.97,
+          distance_meters: null,
+          source: 'postgis_direct',
+        },
+      ],
+      resolved: true,
+      best_match: {
+        id: 101,
+        name: 'Highlands Coffee',
+        category: 'cafe',
+        address: '07 Công trường Lam Sơn, Quận 1',
+        lat: 10.7768,
+        lng: 106.7031,
+        confidence: 0.98,
+        distance_meters: null,
+        source: 'postgis_direct',
+      },
+      cache_hit: false,
+      needs_disambiguation: false,
+    });
+
+    mockApi.searchPlacesNearLandmark.mockResolvedValueOnce({
+      category: 'cafe',
+      landmark_query: 'Nhà thờ Đức Bà',
+      landmark: {
+        id: 5,
+        name: 'Nhà thờ Đức Bà',
+        category: 'landmark',
+        address: '01 Công xã Paris, Quận 1',
+        lat: 10.7798,
+        lng: 106.699,
+        confidence: 0.99,
+        distance_meters: null,
+        source: 'postgis_direct',
+      },
+      candidates: [
+        {
+          id: 201,
+          name: 'Cà phê Bệt Công xã Paris',
+          category: 'cafe',
+          address: '02 Công xã Paris, Quận 1',
+          lat: 10.7799,
+          lng: 106.6995,
+          confidence: 0.95,
+          distance_meters: 60,
+          source: 'postgis_category_nearby',
+        },
+      ],
+      resolved: true,
+      best_match: {
+        id: 201,
+        name: 'Cà phê Bệt Công xã Paris',
+        category: 'cafe',
+        address: '02 Công xã Paris, Quận 1',
+        lat: 10.7799,
+        lng: 106.6995,
+        confidence: 0.95,
+        distance_meters: 60,
+        source: 'postgis_category_nearby',
+      },
+      radius_meters: 1000,
+      cache_hit: false,
+    });
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    // Duplicate place names show candidate list instead of auto-picking
+    fireEvent.change(input, { target: { value: 'Highlands Coffee' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    const list = await screen.findByRole('list', { name: 'Gợi ý địa điểm' });
+    expect(within(list).getByText('07 Công trường Lam Sơn, Quận 1')).toBeDefined();
+    expect(within(list).getByText('720A Điện Biên Phủ, Bình Thạnh')).toBeDefined();
+    expect(mockApi.planTripFromPrompt).not.toHaveBeenCalled();
+
+    // Selecting a candidate opens PlaceCard
+    fireEvent.click(within(list).getByText('720A Điện Biên Phủ, Bình Thạnh'));
+    expect(screen.getByRole('heading', { name: 'Highlands Coffee' })).toBeDefined();
+    expect(screen.getByText('720A Điện Biên Phủ, Bình Thạnh')).toBeDefined();
+
+    // Category near landmark uses category + landmark geocode branch
+    fireEvent.change(input, { target: { value: 'Quán cà phê gần Nhà thờ Đức Bà' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    const nearbyList = await screen.findByRole('list', { name: 'Gợi ý địa điểm' });
+    expect(within(nearbyList).getByText('Cà phê Bệt Công xã Paris')).toBeDefined();
+    expect(screen.getByText('Địa điểm gần Nhà thờ Đức Bà')).toBeDefined();
+    expect(mockApi.searchPlacesNearLandmark).toHaveBeenCalledWith(
+      'Quán cà phê',
+      'Nhà thờ Đức Bà',
+      1000,
+      5,
+      expect.any(AbortSignal),
+    );
+    expect(mockApi.planTripFromPrompt).not.toHaveBeenCalled();
+  });
+
+  it('handles empty place search recovery, network error retry with preserved text, ambiguous chooser, and AI outage resilience', async () => {
+    mockApi.searchPlaces
+      .mockResolvedValueOnce({
+        query: 'Địa điểm không có thật',
+        normalized_query: 'dia diem khong co that',
+        candidates: [],
+        resolved: false,
+        best_match: null,
+        cache_hit: false,
+        needs_disambiguation: false,
+      })
+      .mockRejectedValueOnce(new ApiClientError('Không thể kết nối', 'NETWORK_ERROR', null))
+      .mockResolvedValueOnce({
+        query: 'Landmark 81',
+        normalized_query: 'landmark 81',
+        candidates: [
+          {
+            id: 81,
+            name: 'Landmark 81',
+            category: 'landmark',
+            address: '720A Điện Biên Phủ, Bình Thạnh',
+            lat: 10.7949,
+            lng: 106.7219,
+            confidence: 0.99,
+            distance_meters: null,
+            source: 'postgis_direct',
+          },
+        ],
+        resolved: true,
+        best_match: {
+          id: 81,
+          name: 'Landmark 81',
+          category: 'landmark',
+          address: '720A Điện Biên Phủ, Bình Thạnh',
+          lat: 10.7949,
+          lng: 106.7219,
+          confidence: 0.99,
+          distance_meters: null,
+          source: 'postgis_direct',
+        },
+        cache_hit: false,
+        needs_disambiguation: false,
+      });
+
+    mockApi.planTripFromPrompt.mockRejectedValueOnce(
+      new ApiClientError('AI tạm gián đoạn', 'LLM_UNAVAILABLE', 'req-ai-down'),
+    );
+
+    render(<App />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Bạn muốn đi đâu?' });
+
+    // Empty search -> offers edit query and tap on map
+    fireEvent.change(input, { target: { value: 'Địa điểm không có thật' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    expect(
+      await screen.findByText(/Không tìm thấy địa điểm nào cho "Địa điểm không có thật"/),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Chạm trên bản đồ' }));
+    expect(screen.getByText('Chạm vào một vị trí trên bản đồ để xem địa điểm.')).toBeDefined();
+
+    // Tapping map opens PlaceCard and dismisses hint
+    fireEvent.click(screen.getByRole('button', { name: 'Tap Map POI' }));
+    expect(screen.getByRole('heading', { name: 'Bưu điện Trung tâm Sài Gòn' })).toBeDefined();
+    expect(screen.queryByText('Chạm vào một vị trí trên bản đồ để xem địa điểm.')).toBeNull();
+
+    // Ambiguous intent chooser lets user choose route plan; if AI is down, PostGIS search still works
+    fireEvent.change(input, { target: { value: 'Đi Landmark 81' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+    expect(await screen.findByText('Bạn muốn tìm địa điểm hay lập lộ trình?')).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lập lộ trình' }));
+    expect(
+      await screen.findByText('Bộ phân tích ngôn ngữ tạm thời không khả dụng.'),
+    ).toBeDefined();
+
+    // Even when AI is down, searching Landmark 81 hits PostGIS, shows retry on network error, and recovers on retry
+    fireEvent.change(input, { target: { value: 'Landmark 81' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm lộ trình' }));
+
+    const searchError = await screen.findByRole('alert', { name: 'Lỗi tìm kiếm địa điểm' });
+    expect(searchError.textContent).toContain('Không thể kết nối đến máy chủ tìm kiếm.');
+    expect(input.value).toBe('Landmark 81');
+
+    fireEvent.click(within(searchError).getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
   });
 });

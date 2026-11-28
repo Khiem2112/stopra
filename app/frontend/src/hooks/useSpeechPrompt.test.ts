@@ -552,4 +552,113 @@ describe('voice prompt and local Vietnamese TTS', () => {
     expect(mockSpeechSynthesis.speak).toHaveBeenCalledOnce();
     expect(callsTo('/voice/tts')).toHaveLength(0);
   });
+
+  it('routes single-place voice transcripts to /geocode and aborts stale geocode when speaking again', async () => {
+    const firstGeocode = deferred<Response>();
+    const geocodeSignals: (AbortSignal | undefined)[] = [];
+    let transcribeIndex = 0;
+
+    network.mockImplementation(async (path, init) => {
+      if (path.endsWith('/voice/transcribe')) {
+        transcribeIndex += 1;
+        return Response.json({
+          transcript: transcribeIndex === 1 ? 'Chợ Bến Thành.' : 'Landmark 81.',
+        });
+      }
+      if (path.includes('/geocode')) {
+        geocodeSignals.push(init?.signal ?? undefined);
+        if (geocodeSignals.length === 1) {
+          return firstGeocode.promise;
+        }
+        return Response.json({
+          query: 'Landmark 81',
+          normalized_query: 'landmark 81',
+          candidates: [
+            {
+              id: 81,
+              name: 'Landmark 81',
+              category: 'landmark',
+              address: '720A Điện Biên Phủ, Bình Thạnh',
+              lat: 10.7949,
+              lng: 106.7219,
+              confidence: 0.99,
+              distance_meters: null,
+              source: 'postgis_direct',
+            },
+          ],
+          resolved: true,
+          best_match: {
+            id: 81,
+            name: 'Landmark 81',
+            category: 'landmark',
+            address: '720A Điện Biên Phủ, Bình Thạnh',
+            lat: 10.7949,
+            lng: 106.7219,
+            confidence: 0.99,
+            distance_meters: null,
+            source: 'postgis_direct',
+          },
+          cache_hit: false,
+          needs_disambiguation: false,
+        });
+      }
+      return Response.json({});
+    });
+
+    render(createElement(App));
+
+    await record();
+    stopRecording();
+    await waitFor(() => expect(geocodeSignals).toHaveLength(1));
+    expect(callsTo('/trips/plan')).toHaveLength(0);
+
+    // Start a second voice turn before the first geocode finishes
+    await record();
+    expect(geocodeSignals[0]?.aborted).toBe(true);
+    stopRecording();
+
+    expect(await screen.findByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(callsTo('/trips/plan')).toHaveLength(0);
+
+    // Resolve stale first geocode late; it must not overwrite Landmark 81
+    await act(async () => {
+      firstGeocode.resolve(
+        Response.json({
+          query: 'Chợ Bến Thành',
+          normalized_query: 'cho ben thanh',
+          candidates: [
+            {
+              id: 10,
+              name: 'Chợ Bến Thành',
+              category: 'market',
+              address: 'Lê Lợi, Quận 1',
+              lat: 10.7725,
+              lng: 106.698,
+              confidence: 0.99,
+              distance_meters: null,
+              source: 'postgis_direct',
+            },
+          ],
+          resolved: true,
+          best_match: {
+            id: 10,
+            name: 'Chợ Bến Thành',
+            category: 'market',
+            address: 'Lê Lợi, Quận 1',
+            lat: 10.7725,
+            lng: 106.698,
+            confidence: 0.99,
+            distance_meters: null,
+            source: 'postgis_direct',
+          },
+          cache_hit: false,
+          needs_disambiguation: false,
+        }),
+      );
+    });
+
+    expect(screen.getByRole('heading', { name: 'Landmark 81' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Chợ Bến Thành' })).toBeNull();
+    expect(callsTo('/trips/plan')).toHaveLength(0);
+  });
 });

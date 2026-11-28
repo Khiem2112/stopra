@@ -48,6 +48,7 @@ export type PlaceCandidate = {
   lat: number;
   lng: number;
   confidence: number;
+  tag_match?: boolean;
   distance_meters: number | null;
   source: PlaceSource;
 };
@@ -60,6 +61,17 @@ export type GeocodeSearchResult = {
   best_match: PlaceCandidate | null;
   cache_hit: boolean;
   needs_disambiguation: boolean;
+};
+
+export type CategoryNearbyResult = {
+  category: string;
+  landmark_query: string;
+  landmark: PlaceCandidate | null;
+  candidates: PlaceCandidate[];
+  resolved: boolean;
+  best_match: PlaceCandidate | null;
+  radius_meters: number;
+  cache_hit: boolean;
 };
 
 export type ExplicitStopInput = {

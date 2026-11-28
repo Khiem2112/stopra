@@ -409,8 +409,10 @@ export function MapCanvas({
         ? { top: 48, right: 24, bottom: 250, left: 24 }
         : { top: 64, right: 64, bottom: 64, left: 440 };
 
+    const currentZoom = typeof map.getZoom === 'function' ? map.getZoom() : 12.5;
     map.easeTo({
       center: [selectedPlace.lng, selectedPlace.lat],
+      ...(selectedPlace.origin === 'search_result' ? { zoom: Math.max(currentZoom, 15) } : {}),
       padding,
       duration: 350,
     });

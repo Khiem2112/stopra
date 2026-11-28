@@ -66,6 +66,7 @@ export type UsePlanTripResult = {
     source: string,
   ) => Promise<void>;
   retryLastRequest: () => Promise<void>;
+  dismissError: () => void;
   clearTrip: () => void;
 };
 
@@ -490,6 +491,11 @@ export function usePlanTrip(): UsePlanTripResult {
     await submitPrompt();
   }, [executePlanRequest, submitPrompt]);
 
+  const dismissError = useCallback((): void => {
+    setErrorState(null);
+    setUiStatus((status) => (status === 'error' ? tripResponse?.status ?? 'idle' : status));
+  }, [tripResponse]);
+
   const clearTrip = useCallback((): void => {
     abortControllerRef.current?.abort();
     clearStageTimers();
@@ -607,6 +613,7 @@ export function usePlanTrip(): UsePlanTripResult {
     resolveUnresolvedWithCandidate,
     resolveUnresolvedWithCoords,
     retryLastRequest,
+    dismissError,
     clearTrip,
   };
 }

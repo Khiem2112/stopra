@@ -5,9 +5,11 @@ import { SAMPLE_PROMPTS } from '../lib/format';
 import type { UseGeolocationResult } from '../hooks/useGeolocation';
 import type { LoadingStage, TripUiStatus } from '../hooks/usePlanTrip';
 import type { SpeechStatus } from '../hooks/useSpeechPrompt';
-import type { HealthStatus } from '../types/trip';
+import type { UnifiedSearchPanelState } from '../hooks/useUnifiedSearch';
+import type { HealthStatus, PlaceCandidate } from '../types/trip';
 import { GpsTrackingControls } from './GpsTrackingControls';
 import { CloseIcon, MenuIcon, MicIcon, SendIcon, StopIcon } from './Icons';
+import { UnifiedSearchPanel } from './UnifiedSearchPanel';
 
 type PromptBarProps = {
   promptText: string;
@@ -26,6 +28,14 @@ type PromptBarProps = {
   isManualPanelOpen: boolean;
   onToggleManualPanel: () => void;
   healthStatus: HealthStatus | null;
+  searchPanel?: UnifiedSearchPanelState;
+  isPlaceSearching?: boolean;
+  onSelectSearchCandidate?: (candidate: PlaceCandidate) => void;
+  onChoosePlaceSearch?: () => void;
+  onChooseRoutePlan?: () => void;
+  onRetryPlaceSearch?: () => void;
+  onPickPlaceOnMap?: () => void;
+  onDismissSearchPanel?: () => void;
 };
 
 const FOCUSABLE_MENU_SELECTOR = 'button:not(:disabled), a[href]';
@@ -47,14 +57,23 @@ export function PromptBar({
   isManualPanelOpen,
   onToggleManualPanel,
   healthStatus,
+  searchPanel,
+  isPlaceSearching = false,
+  onSelectSearchCandidate,
+  onChoosePlaceSearch,
+  onChooseRoutePlan,
+  onRetryPlaceSearch,
+  onPickPlaceOnMap,
+  onDismissSearchPanel,
 }: PromptBarProps): JSX.Element {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuId = useId();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const isLoading = uiStatus === 'loading';
+  const isLoading = uiStatus === 'loading' || isPlaceSearching;
   const hasPromptContent = promptText.trim().length > 0;
   const isRecording = speechStatus === 'recording';
   const isRequestingMic = speechStatus === 'requesting';
@@ -149,8 +168,30 @@ export function PromptBar({
   );
 
   const handleToggleMenu = useCallback((): void => {
-    setIsMenuOpen((prev) => !prev);
-  }, []);
+    setIsMenuOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        onDismissSearchPanel?.();
+      }
+      return next;
+    });
+  }, [onDismissSearchPanel]);
+
+  const handleEditQueryFromPanel = useCallback((): void => {
+    onDismissSearchPanel?.();
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [onDismissSearchPanel]);
+
+  const handleInputKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLInputElement>): void => {
+      if (event.key === 'Escape' && searchPanel && searchPanel.kind !== 'idle') {
+        event.preventDefault();
+        onDismissSearchPanel?.();
+      }
+    },
+    [onDismissSearchPanel, searchPanel],
+  );
 
   const handleOpenManualFromMenu = useCallback((): void => {
     setIsMenuOpen(false);
@@ -173,10 +214,31 @@ export function PromptBar({
   const osrmDown = healthStatus?.components?.osrm === 'down';
   const showVoiceFeedback = Boolean(speechStatusText || speechError);
   const showGpsErrorInline = Boolean(gps.error && !isMenuOpen);
-  const showLoadingHint = isLoading && loadingStage !== 'silent';
+  const showLoadingHint = uiStatus === 'loading' && loadingStage !== 'silent';
+  const showSearchPanel =
+    !isMenuOpen && searchPanel !== undefined && searchPanel.kind !== 'idle';
 
   return (
     <div ref={wrapperRef} className="pointer-events-auto relative">
+      {showSearchPanel &&
+      onSelectSearchCandidate &&
+      onChoosePlaceSearch &&
+      onChooseRoutePlan &&
+      onRetryPlaceSearch &&
+      onPickPlaceOnMap &&
+      onDismissSearchPanel ? (
+        <UnifiedSearchPanel
+          panel={searchPanel}
+          onSelectCandidate={onSelectSearchCandidate}
+          onChoosePlaceSearch={onChoosePlaceSearch}
+          onChooseRoutePlan={onChooseRoutePlan}
+          onRetrySearch={onRetryPlaceSearch}
+          onEditQuery={handleEditQueryFromPanel}
+          onPickOnMap={onPickPlaceOnMap}
+          onDismiss={onDismissSearchPanel}
+        />
+      ) : null}
+
       {isMenuOpen ? (
         <div
           id={menuId}
@@ -303,9 +365,11 @@ export function PromptBar({
           </button>
 
           <input
+            ref={inputRef}
             type="text"
             value={promptText}
             onChange={(event) => onPromptChange(event.target.value)}
+            onKeyDown={handleInputKeyDown}
             placeholder="Bạn muốn đi đâu?"
             aria-label="Bạn muốn đi đâu?"
             enterKeyHint="send"
