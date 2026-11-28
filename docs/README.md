@@ -8,3 +8,4 @@ This folder contains plain-language descriptions of the project idea and busines
 - [PLACE_DATA.md](./PLACE_DATA.md): OSM and Overture Places consolidated in PostGIS, import quality limits, expert map curation direction, and verified Google Maps reuse restrictions.
 - [PLACE_RECOMMENDATION_FLOW.md](./PLACE_RECOMMENDATION_FLOW.md) records the option 3 decision and the user-facing discovery flow.
 - [VOICE_INPUT.md](./VOICE_INPUT.md) records the MVP decision for Vietnamese dictation and on-device readback.
+- [DEPLOYMENT.md](./DEPLOYMENT.md) covers the AWS pilot, data bootstrap, and recovery.

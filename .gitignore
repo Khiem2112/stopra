@@ -26,9 +26,23 @@ data/osm/*.osm.pbf
 data/osrm/*.osrm*
 *.osm.pbf
 *.osrm*
+data/overture/
+data/backups/
+data/testing/
+
+# Local QA scripts
+/script/qa/
 
 # IDE & OS
 .vscode/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Agent configuration and working notes
+.agents/
+AGENTS.md
+skills-lock.json
+report/
+research/
+tasks/

@@ -1,0 +1,298 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Lean single-node AWS infrastructure for Stopra running Docker Compose
+  (FastAPI, PostGIS, OSRM, Redis, Nginx, optional Cloudflare Tunnel) with
+  SSM management and optional IAM Role permissions for AWS Bedrock.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedPattern: "^[a-z0-9-]+$"
+    Description: Short environment suffix used for resource naming.
+
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Existing VPC ID where the Stopra host will be launched.
+
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subnet ID inside VpcId with outbound internet access (for Docker images, OSM extracts, Bedrock, and Cloudflare Tunnel).
+
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues:
+      - t3.medium
+      - t3.large
+      - t3a.medium
+      - t3a.large
+    Description: EC2 instance type sized for PostGIS indexes and the HCMC OSRM routing graph.
+
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: SSM parameter resolving the latest Amazon Linux 2023 x86_64 AMI.
+
+  DataVolumeSizeGiB:
+    Type: Number
+    Default: 30
+    MinValue: 20
+    MaxValue: 200
+    Description: Persistent EBS volume size in GiB for PostGIS data and compiled OSRM artifacts.
+
+  ExposeHttpIngress:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Keep false when using Cloudflare Tunnel (zero inbound ports); set true only if proxying Cloudflare DNS directly to ports 80/443.
+
+  BedrockFoundationModelArn:
+    Type: String
+    Default: "arn:aws:bedrock:*::foundation-model/*"
+    Description: Foundation model ARN pattern allowed for bedrock:InvokeModel.
+
+  BedrockInferenceProfileArn:
+    Type: String
+    Default: "arn:aws:bedrock:*:*:inference-profile/*"
+    Description: Inference profile ARN pattern allowed for cross-region Bedrock invocation.
+
+  GitHubRepository:
+    Type: String
+    Default: ""
+    AllowedPattern: "^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$"
+    Description: GitHub owner/repository allowed to publish from main. Requires the GitHub OIDC provider in this AWS account.
+
+Conditions:
+  ShouldExposeHttpIngress: !Equals [!Ref ExposeHttpIngress, "true"]
+  EnableGitHubPublishing: !Not [!Equals [!Ref GitHubRepository, ""]]
+
+Resources:
+  BackendRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: !Sub "stopra-${EnvironmentName}/backend"
+      ImageTagMutability: IMMUTABLE
+
+  FrontendRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: !Sub "stopra-${EnvironmentName}/frontend"
+      ImageTagMutability: IMMUTABLE
+
+  GitHubPublisherRole:
+    Type: AWS::IAM::Role
+    Condition: EnableGitHubPublishing
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepository}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: PublishStopraImages
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !GetAtt BackendRepository.Arn
+                  - !GetAtt FrontendRepository.Arn
+
+  StopraInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "stopra-${EnvironmentName}-ec2-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: PullStopraImages
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  - !GetAtt BackendRepository.Arn
+                  - !GetAtt FrontendRepository.Arn
+        - PolicyName: !Sub "stopra-${EnvironmentName}-bedrock-invoke"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AllowBedrockConverseInvocation
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource:
+                  - !Ref BedrockFoundationModelArn
+                  - !Ref BedrockInferenceProfileArn
+
+  StopraInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub "stopra-${EnvironmentName}-ec2-profile"
+      Roles:
+        - !Ref StopraInstanceRole
+
+  StopraSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub "Security group for Stopra ${EnvironmentName} Docker host"
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-sg"
+
+  StopraHttpIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: ShouldExposeHttpIngress
+    Properties:
+      GroupId: !Ref StopraSecurityGroup
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      CidrIp: 0.0.0.0/0
+
+  StopraHttpsIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: ShouldExposeHttpIngress
+    Properties:
+      GroupId: !Ref StopraSecurityGroup
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      CidrIp: 0.0.0.0/0
+
+  StopraHost:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref SubnetId
+      IamInstanceProfile: !Ref StopraInstanceProfile
+      SecurityGroupIds:
+        - !Ref StopraSecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 20
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+
+          dnf update -y
+          dnf install -y docker git
+
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -SL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64" \
+            -o /usr/local/lib/docker/cli-plugins/docker-compose
+          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+          mkdir -p /srv/stopra-data
+          chown ec2-user:ec2-user /srv/stopra-data
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-host"
+
+  StopraDataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      AvailabilityZone: !GetAtt StopraHost.AvailabilityZone
+      Size: !Ref DataVolumeSizeGiB
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-data"
+
+  StopraDataVolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      Device: /dev/sdf
+      InstanceId: !Ref StopraHost
+      VolumeId: !Ref StopraDataVolume
+
+Outputs:
+  InstanceId:
+    Description: EC2 instance ID (connect via AWS SSM Session Manager).
+    Value: !Ref StopraHost
+
+  PrivateIp:
+    Description: Private IP address inside the VPC.
+    Value: !GetAtt StopraHost.PrivateIp
+
+  PublicIp:
+    Description: Public IP address if launched in a public subnet.
+    Value: !GetAtt StopraHost.PublicIp
+
+  InstanceRoleArn:
+    Description: IAM Role ARN granting SSM administration and optional AWS Bedrock access.
+    Value: !GetAtt StopraInstanceRole.Arn
+
+  DataVolumeId:
+    Description: Persistent EBS volume ID for PostGIS and OSRM artifacts.
+    Value: !Ref StopraDataVolume
+
+  EcrRegistry:
+    Description: Registry hostname for STOPRA_ECR_REGISTRY on EC2.
+    Value: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}"
+
+  EcrRepositoryPrefix:
+    Description: Repository prefix for STOPRA_ECR_REPOSITORY_PREFIX on GitHub and EC2.
+    Value: !Sub "stopra-${EnvironmentName}"
+
+  EcrPublishRoleArn:
+    Condition: EnableGitHubPublishing
+    Description: GitHub Actions role ARN for STOPRA_ECR_PUBLISH_ROLE_ARN.
+    Value: !GetAtt GitHubPublisherRole.Arn
