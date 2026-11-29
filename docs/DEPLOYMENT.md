@@ -4,7 +4,7 @@
 
 Dùng một EC2 Amazon Linux 2023 chạy Docker Compose cho Nginx/PWA, FastAPI, PostgreSQL/PostGIS, OSRM, Redis và cloudflared. Cloudflare Tunnel cung cấp một subdomain HTTPS. Nginx phục vụ PWA ở `/` và chuyển `/api/` đến FastAPI. Thử tải ban đầu với `t3.large` (2 vCPU, 8 GiB RAM). Pilot chấp nhận gián đoạn khi host gặp sự cố hoặc được thay thế. [Cấu hình EC2 T3](https://aws.amazon.com/ec2/instance-types/t3/)
 
-CloudFormation cấp EC2, security group, IAM, ổ EBS riêng và hai repository ECR. Template tạo thư mục `/srv/stopra-data` và gắn block device. Operator mount ổ theo runbook này. [CloudFormation của Stopra](../infra/cloudformation/stopra-stack.yaml)
+CloudFormation cấp EC2, security group, IAM, ổ EBS riêng và hai repository ECR. Template tạo thư mục `/srv/stopra-data` và gắn block device. Operator mount ổ theo runbook này. [CloudFormation của Stopra](../infra/cloudformation/template.yaml)
 
 GitHub Actions chạy kiểm tra khi mở PR vào `main` và khi push lên `main`. Push đạt kiểm tra sẽ build và đẩy hai image lên ECR theo commit SHA khi đã cấu hình OIDC. Operator chọn bản production trong lần chạy thành công, rồi dùng Session Manager để EC2 pull và chạy bằng Compose. [Workflow CI và publish](../.github/workflows/ci.yml)
 
@@ -160,4 +160,3 @@ Health phải báo `status=ok` và cả ba dependency đều `ok`. Kiểm tra th
 - **Rollback và thay host.** Giữ thư mục cấu hình, image và graph của release trước. Khi schema còn tương thích, dùng lại thư mục release trước và đặt `STOPRA_RELEASE` về SHA tương ứng để chạy trên cùng DB. Khi cần phục hồi DB, restore vào một database riêng và xác nhận dữ liệu trước khi chuyển ứng dụng sang đó. Khi thay EC2, gắn lại EBS trong cùng AZ hoặc tạo EBS từ snapshot trong AZ đích, mount đúng UUID, nạp lại cấu hình và secret rồi thử qua Tunnel. [Ràng buộc AZ của EBS](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-attaching-volume.html)
 
 Theo dõi CPU credits, RAM còn khả dụng, I/O, dung lượng ổ, p95 geocode/routing, lỗi 5xx và tỷ lệ Haversine. Thử ở đỉnh tải dự kiến để chốt kích thước máy. Cân nhắc RDS khi cần khả năng phục hồi DB tốt hơn, hoặc tách OSRM khi số đo cho thấy routing đang làm chậm các dịch vụ cùng host. [Chỉ số CloudWatch Agent](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/metrics-collected-by-CloudWatch-agent.html)
-
