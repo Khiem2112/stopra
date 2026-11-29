@@ -312,6 +312,7 @@ def test_plan_trip_osrm_failure_falls_back_to_haversine() -> None:
 
         for tid in created_trip_ids:
             asyncio.run(_delete_trip_row(tid))
+        asyncio.run(_clear_redis_keys(["ratelimit:v1:registration:testclient"]))
 
 
 def test_plan_trip_unresolved_stop_returns_needs_disambiguation() -> None:
@@ -482,6 +483,11 @@ def test_rate_limiting_enforces_429_and_bypasses_when_redis_down(
 ) -> None:
     monkeypatch.setattr(settings, "rate_limit_requests", 2)
     monkeypatch.setattr(settings, "rate_limit_window_seconds", 60)
+    monkeypatch.setattr(
+        settings,
+        "trusted_proxy_ips",
+        "127.0.0.1,::1,172.30.14.2,testclient",
+    )
     unique_ip = f"10.20.30.{uuid.uuid4().int % 200 + 1}"
 
     try:
@@ -538,21 +544,27 @@ async def _noop() -> None:
 
 def test_get_trip_by_id_not_found_and_structured_logging(capsys: pytest.CaptureFixture[str]) -> None:
     configure_logging(settings.log_level, force=True)
-    with TestClient(app) as client:
-        registered = client.post("/api/v1/accounts/register", json={
-            "email": f"missing-trip-{uuid.uuid4().hex}@example.test",
-            "password": "valid-route-owner-password",
-        })
-        assert registered.status_code == 201
-        missing_resp = client.get("/api/v1/trips/00000000-0000-0000-0000-000000000000")
-        assert missing_resp.status_code == 404
-        assert missing_resp.json()["code"] == "TRIP_NOT_FOUND"
+    import asyncio
 
-        metrics_resp = client.get("/api/v1/metrics")
-        assert metrics_resp.status_code == 200
-        metrics_data = metrics_resp.json()
-        assert "GET /api/v1/trips/{trip_id} 404" in metrics_data["requests_total"]
-        assert "stage_duration_ms_avg" in metrics_data
+    asyncio.run(_clear_redis_keys(["ratelimit:v1:registration:testclient"]))
+    try:
+        with TestClient(app) as client:
+            registered = client.post("/api/v1/accounts/register", json={
+                "email": f"missing-trip-{uuid.uuid4().hex}@example.test",
+                "password": "valid-route-owner-password",
+            })
+            assert registered.status_code == 201
+            missing_resp = client.get("/api/v1/trips/00000000-0000-0000-0000-000000000000")
+            assert missing_resp.status_code == 404
+            assert missing_resp.json()["code"] == "TRIP_NOT_FOUND"
+
+            metrics_resp = client.get("/api/v1/metrics")
+            assert metrics_resp.status_code == 200
+            metrics_data = metrics_resp.json()
+            assert "GET /api/v1/trips/{trip_id} 404" in metrics_data["requests_total"]
+            assert "stage_duration_ms_avg" in metrics_data
+    finally:
+        asyncio.run(_clear_redis_keys(["ratelimit:v1:registration:testclient"]))
 
     captured = capsys.readouterr()
     parsed_logs = [
@@ -1114,4 +1126,5 @@ def test_add_stop_osrm_outage_falls_back_preserving_order_and_never_overwrites_s
 
         for tid in created_trip_ids:
             asyncio.run(_delete_trip_row(tid))
+        asyncio.run(_clear_redis_keys(["ratelimit:v1:registration:testclient"]))
 

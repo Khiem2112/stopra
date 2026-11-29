@@ -10,7 +10,12 @@ from python_multipart.exceptions import MultipartParseError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.api.v1.dependencies import get_metrics_registry, get_redis_client, get_request_id
+from app.api.v1.dependencies import (
+    get_client_ip,
+    get_metrics_registry,
+    get_redis_client,
+    get_request_id,
+)
 from app.clients.elevenlabs_client import ElevenLabsClient, VoiceError
 from app.clients.redis_client import RedisCacheClient
 from app.core.config import settings
@@ -53,11 +58,6 @@ def _voice_error(request: Request, error: VoiceError) -> JSONResponse:
         content={"code": error.code, "message": str(error), "request_id": get_request_id(request)},
         headers=headers,
     )
-
-
-def _client_ip(request: Request) -> str:
-    # The ASGI server resolves forwarded addresses only at the trusted proxy boundary.
-    return request.client.host if request.client else "unknown"
 
 
 async def _bounded_body(request: Request) -> AsyncIterator[bytes]:
@@ -105,7 +105,7 @@ async def transcribe(
     service: Annotated[VoiceService, Depends(get_voice_service)],
 ) -> TranscriptionResponse | JSONResponse:
     try:
-        await service.check_quota("transcribe", _client_ip(request))
+        await service.check_quota("transcribe", get_client_ip(request))
         audio, mime = await _read_upload(request)
         return await service.transcribe(audio, mime)
     except VoiceError as exc:
@@ -123,7 +123,7 @@ async def tts(
     resources: Annotated[AsyncExitStack, Depends(_stream_resources)],
 ) -> Response:
     try:
-        await service.check_quota("tts", _client_ip(request))
+        await service.check_quota("tts", get_client_ip(request))
         audio = await service.tts(payload.text, resources)
     except VoiceError as exc:
         return _voice_error(request, exc)

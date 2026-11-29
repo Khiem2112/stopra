@@ -3,6 +3,7 @@
 from fastapi.testclient import TestClient
 
 from app.api.v1.router import get_db_health_checker, get_osrm_client, get_redis_client
+from app.core.config import settings
 from app.main import app
 
 
@@ -53,3 +54,25 @@ def test_health_endpoint_reports_degraded_when_dependencies_down() -> None:
         "redis": "down",
         "osrm": "down",
     }
+
+
+def test_live_endpoint_returns_ok_without_dependency_calls() -> None:
+    def _unexpected_call() -> object:
+        raise AssertionError("Liveness endpoint must not invoke dependency health checkers")
+
+    app.dependency_overrides[get_db_health_checker] = _unexpected_call
+    app.dependency_overrides[get_osrm_client] = _unexpected_call
+    app.dependency_overrides[get_redis_client] = _unexpected_call
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/v1/live")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "service": "stopra-backend",
+        "environment": settings.app_env,
+    }
+    assert response.headers.get("X-Request-ID")

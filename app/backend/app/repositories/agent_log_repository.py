@@ -8,10 +8,8 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-import structlog
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.admin_logs import (
     AgentLogItem,
@@ -21,47 +19,6 @@ from app.schemas.admin_logs import (
     ReviewVerdict,
 )
 from app.schemas.prompt_parser import LLMAttemptTrace
-
-logger = structlog.get_logger(__name__)
-
-_ENSURE_AGENT_LOGS_DDL: tuple[str, ...] = (
-    """
-    CREATE TABLE IF NOT EXISTS agent_logs (
-        id UUID PRIMARY KEY,
-        request_id VARCHAR(64) NOT NULL,
-        trip_id UUID REFERENCES trips(id) ON DELETE SET NULL,
-        raw_prompt TEXT NOT NULL,
-        has_current_location BOOLEAN NOT NULL DEFAULT FALSE,
-        llm_status VARCHAR(16) NOT NULL,
-        llm_provider VARCHAR(64),
-        llm_model VARCHAR(128),
-        llm_latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0.0,
-        raw_llm_response TEXT,
-        parsed_intent JSONB,
-        attempts_payload JSONB NOT NULL DEFAULT '[]'::jsonb,
-        trip_status VARCHAR(32) NOT NULL,
-        resolved_stops JSONB NOT NULL DEFAULT '[]'::jsonb,
-        unresolved_stops JSONB NOT NULL DEFAULT '[]'::jsonb,
-        error_code VARCHAR(64),
-        error_message TEXT,
-        review_verdict VARCHAR(16) NOT NULL DEFAULT 'unreviewed',
-        review_note TEXT,
-        reviewed_by VARCHAR(64),
-        reviewed_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_agent_logs_created_at ON agent_logs (created_at DESC)",
-    (
-        "CREATE INDEX IF NOT EXISTS idx_agent_logs_review_verdict "
-        "ON agent_logs (review_verdict, created_at DESC)"
-    ),
-    (
-        "CREATE INDEX IF NOT EXISTS idx_agent_logs_trip_status "
-        "ON agent_logs (trip_status, created_at DESC)"
-    ),
-    "CREATE INDEX IF NOT EXISTS idx_agent_logs_request_id ON agent_logs (request_id)",
-)
 
 _INSERT_AGENT_LOG_SQL = text(
     """
@@ -238,20 +195,6 @@ def _row_to_item(row: Any) -> AgentLogItem:
         reviewed_at=row["reviewed_at"],
         created_at=row["created_at"],
     )
-
-
-async def ensure_agent_logs_schema(target_engine: AsyncEngine) -> None:
-    """Create the agent_logs table and indexes idempotently when PostgreSQL is reachable."""
-    try:
-        async with target_engine.begin() as conn:
-            for statement in _ENSURE_AGENT_LOGS_DDL:
-                await conn.execute(text(statement))
-    except (SQLAlchemyError, OSError, TimeoutError) as exc:
-        logger.warning(
-            "agent_logs_schema_ensure_skipped",
-            error=str(exc),
-            error_type=type(exc).__name__,
-        )
 
 
 class AgentLogRepository:

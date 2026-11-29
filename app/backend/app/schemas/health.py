@@ -7,6 +7,14 @@ from pydantic import BaseModel, Field
 ComponentStatus = Literal["ok", "down"]
 
 
+class LivenessResponse(BaseModel):
+    """Lightweight liveness check confirming the ASGI process is accepting HTTP requests."""
+
+    status: Literal["ok"]
+    service: str
+    environment: str
+
+
 class HealthResponse(BaseModel):
     """System health summary covering PostgreSQL, Redis, and OSRM dependencies."""
 
