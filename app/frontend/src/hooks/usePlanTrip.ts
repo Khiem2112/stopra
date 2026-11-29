@@ -1,3 +1,4 @@
+import { arrayMove } from '@dnd-kit/sortable';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createExplicitStopFromSelectedPlace } from '../lib/mapPlace';
 import {
@@ -117,6 +118,7 @@ export type UsePlanTripResult = {
   addDraftStopFromMap: (lat: number, lng: number, asStart?: boolean) => void;
   removeDraftStop: (stopId: string) => void;
   setDraftStopRole: (stopId: string, role: 'start' | 'end' | 'middle') => void;
+  reorderDraftStops: (fromIndex: number, toIndex: number) => void;
   resolveUnresolvedWithCandidate: (
     unresolved: UnresolvedStopInfo,
     candidate: PlaceCandidate,
@@ -546,8 +548,13 @@ export function usePlanTrip(options: UsePlanTripOptions = {}): UsePlanTripResult
 
   const setDraftStopRole = useCallback(
     (stopId: string, role: 'start' | 'end' | 'middle'): void => {
-      setDraftStops((prev) =>
-        prev.map((item) => {
+      setDraftStops((prev) => {
+        const targetIndex = prev.findIndex((item) => item.id === stopId);
+        if (targetIndex === -1) {
+          return prev;
+        }
+
+        const updated = prev.map((item) => {
           if (item.id === stopId) {
             return {
               ...item,
@@ -562,11 +569,68 @@ export function usePlanTrip(options: UsePlanTripOptions = {}): UsePlanTripResult
             return { ...item, is_end: false };
           }
           return item;
-        }),
-      );
+        });
+
+        if (role === 'start' && targetIndex !== 0) {
+          const [moved] = updated.splice(targetIndex, 1);
+          updated.unshift(moved);
+        } else if (role === 'end' && targetIndex !== updated.length - 1) {
+          const [moved] = updated.splice(targetIndex, 1);
+          updated.push(moved);
+        }
+
+        if (updated.length > 0 && !updated.some((item) => item.is_start)) {
+          updated[0] = { ...updated[0], is_start: true, is_end: false };
+        }
+
+        return updated;
+      });
     },
     [],
   );
+
+  const reorderDraftStops = useCallback((fromIndex: number, toIndex: number): void => {
+    setDraftStops((prev) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length
+      ) {
+        return prev;
+      }
+
+      const hadPinnedEnd = prev.some((item) => Boolean(item.is_end));
+      const prevStartId = prev.find((item) => Boolean(item.is_start))?.id;
+      const prevEndId = prev.find((item) => Boolean(item.is_end))?.id;
+
+      const next = arrayMove(prev, fromIndex, toIndex);
+
+      const lastIndex = next.length - 1;
+      const startChanged = next[0]?.id !== prevStartId;
+      const endChanged = hadPinnedEnd && next[lastIndex]?.id !== prevEndId;
+
+      return next.map((item, idx) => {
+        let isStart = Boolean(item.is_start);
+        let isEnd = Boolean(item.is_end);
+        if (startChanged) {
+          isStart = idx === 0;
+          if (isStart) {
+            isEnd = false;
+          }
+        }
+        if (endChanged) {
+          isEnd = idx === lastIndex && !isStart;
+        }
+        return {
+          ...item,
+          is_start: isStart,
+          is_end: isEnd,
+        };
+      });
+    });
+  }, []);
 
   const applyResolvedSelection = useCallback(
     async (unresolved: UnresolvedStopInfo, replacement: ExplicitStopInput): Promise<void> => {
@@ -1144,6 +1208,7 @@ export function usePlanTrip(options: UsePlanTripOptions = {}): UsePlanTripResult
     addDraftStopFromMap,
     removeDraftStop,
     setDraftStopRole,
+    reorderDraftStops,
     resolveUnresolvedWithCandidate,
     resolveUnresolvedWithCoords,
     addStopByPrompt,

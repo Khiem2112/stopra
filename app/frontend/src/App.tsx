@@ -142,6 +142,7 @@ function StopraMapShell(): JSX.Element {
     addDraftStopFromMap,
     removeDraftStop,
     setDraftStopRole,
+    reorderDraftStops,
     resolveUnresolvedWithCandidate,
     resolveUnresolvedWithCoords,
     addStopByPrompt,
@@ -822,6 +823,7 @@ function StopraMapShell(): JSX.Element {
             onAddCandidateStop={handleAddCandidateStop}
             onRemoveDraftStop={removeDraftStop}
             onSetDraftStopRole={setDraftStopRole}
+            onReorderDraftStops={reorderDraftStops}
             onSubmitDraftStops={() => {
               cancelListening();
               dismissUnifiedSearchPanel();

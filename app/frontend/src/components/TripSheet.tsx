@@ -1,5 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { JSX } from 'react';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import type { DragEndEvent } from '@dnd-kit/core';
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { CSSProperties, JSX } from 'react';
 import { cn } from '../lib/cn';
 import {
   formatDistanceMeters,
@@ -21,7 +37,15 @@ import type {
   TripPlanResponse,
   UnresolvedStopInfo,
 } from '../types/trip';
-import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from './Icons';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  EndStopIcon,
+  GripVerticalIcon,
+  StartStopIcon,
+  TrashIcon,
+} from './Icons';
 import { ManualPlaceSearch } from './ManualPlaceSearch';
 
 type TripSheetProps = {
@@ -45,6 +69,7 @@ type TripSheetProps = {
   onAddCandidateStop: (candidate: PlaceCandidate) => void;
   onRemoveDraftStop: (stopId: string) => void;
   onSetDraftStopRole: (stopId: string, role: 'start' | 'end' | 'middle') => void;
+  onReorderDraftStops: (fromIndex: number, toIndex: number) => void;
   onSubmitDraftStops: () => void;
   onResolveWithCandidate: (unresolved: UnresolvedStopInfo, candidate: PlaceCandidate) => void;
   onResolveWithGps: (unresolved: UnresolvedStopInfo) => void;
@@ -440,6 +465,137 @@ function AddStopStatusCard({
   );
 }
 
+type SortableDraftStopItemProps = {
+  id: string;
+  stop: ExplicitStopInput;
+  index: number;
+  canDrag: boolean;
+  onFocusStop: (stopId: string) => void;
+  onSetDraftStopRole: (stopId: string, role: 'start' | 'end' | 'middle') => void;
+  onRemoveDraftStop: (stopId: string) => void;
+};
+
+function SortableDraftStopItem({
+  id,
+  stop,
+  index,
+  canDrag,
+  onFocusStop,
+  onSetDraftStopRole,
+  onRemoveDraftStop,
+}: SortableDraftStopItemProps): JSX.Element {
+  const {
+    attributes,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id,
+    disabled: !canDrag,
+  });
+
+  const stopLabel = stop.label ?? 'Điểm dừng';
+  const itemStyle: CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={itemStyle}
+      className={cn(
+        'flex items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5',
+        isDragging
+          ? 'relative z-10 border-brand-border bg-surface shadow-md ring-2 ring-brand-ring'
+          : 'border-line bg-surface-muted',
+      )}
+    >
+      {canDrag ? (
+        <button
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          type="button"
+          aria-label={`Kéo thả để đổi thứ tự ${stopLabel}`}
+          title="Kéo thả để đổi thứ tự"
+          className="flex min-h-10 min-w-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted transition hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring active:cursor-grabbing"
+        >
+          <GripVerticalIcon />
+        </button>
+      ) : null}
+
+      <button
+        type="button"
+        onClick={() => stop.id && onFocusStop(stop.id)}
+        className="min-w-0 flex-1 py-1 text-left focus-visible:outline-none"
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="text-body font-bold text-muted">{index + 1}.</span>
+          <span className="truncate text-body font-medium text-ink">{stopLabel}</span>
+        </div>
+        {stop.is_start || stop.is_end ? (
+          <div className="mt-0.5 flex flex-wrap gap-1.5 text-body text-muted">
+            {stop.is_start ? <span className="text-brand">Xuất phát</span> : null}
+            {stop.is_end ? <span className="text-danger">Kết thúc</span> : null}
+          </div>
+        ) : null}
+      </button>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {stop.id && !stop.is_start ? (
+          <button
+            type="button"
+            onClick={() => stop.id && onSetDraftStopRole(stop.id, 'start')}
+            aria-label={`Đặt ${stopLabel} làm điểm xuất phát`}
+            title="Đặt làm điểm xuất phát"
+            className="flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-line bg-surface text-muted transition hover:border-brand-border hover:bg-brand-soft hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+          >
+            <StartStopIcon />
+          </button>
+        ) : null}
+        {stop.id ? (
+          <button
+            type="button"
+            onClick={() =>
+              stop.id && onSetDraftStopRole(stop.id, stop.is_end ? 'middle' : 'end')
+            }
+            aria-label={
+              stop.is_end
+                ? `Bỏ ghim điểm kết thúc ${stopLabel}`
+                : `Đặt ${stopLabel} làm điểm kết thúc`
+            }
+            aria-pressed={Boolean(stop.is_end)}
+            title={stop.is_end ? 'Bỏ ghim điểm kết thúc' : 'Đặt làm điểm kết thúc'}
+            className={cn(
+              'flex min-h-10 min-w-10 items-center justify-center rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger',
+              stop.is_end
+                ? 'border-danger-border bg-danger-soft text-danger hover:bg-danger-soft-hover'
+                : 'border-line bg-surface text-muted hover:border-danger-border hover:bg-surface-hover hover:text-danger',
+            )}
+          >
+            <EndStopIcon />
+          </button>
+        ) : null}
+        {stop.id ? (
+          <button
+            type="button"
+            onClick={() => stop.id && onRemoveDraftStop(stop.id)}
+            aria-label={`Xóa ${stopLabel}`}
+            title="Xóa điểm dừng"
+            className="flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-line bg-surface text-muted transition hover:border-danger-border hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+          >
+            <TrashIcon />
+          </button>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
 export function TripSheet({
   uiStatus,
   loadingStage,
@@ -461,6 +617,7 @@ export function TripSheet({
   onAddCandidateStop,
   onRemoveDraftStop,
   onSetDraftStopRole,
+  onReorderDraftStops,
   onSubmitDraftStops,
   onResolveWithCandidate,
   onResolveWithGps,
@@ -472,6 +629,20 @@ export function TripSheet({
   onClearTrip,
 }: TripSheetProps): JSX.Element | null {
   const [isActionSheetCollapsed, setIsActionSheetCollapsed] = useState(false);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 4 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+
+  const draftStopIds = useMemo(
+    () => draftStops.map((stop, index) => stop.id ?? `draft-${index}`),
+    [draftStops],
+  );
 
   useEffect(() => {
     if (
@@ -487,6 +658,21 @@ export function TripSheet({
   const handleToggleCollapse = useCallback((): void => {
     setIsActionSheetCollapsed((prev) => !prev);
   }, []);
+
+  const handleDraftDragEnd = useCallback(
+    (event: DragEndEvent): void => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) {
+        return;
+      }
+      const fromIndex = draftStopIds.indexOf(String(active.id));
+      const toIndex = draftStopIds.indexOf(String(over.id));
+      if (fromIndex !== -1 && toIndex !== -1) {
+        onReorderDraftStops(fromIndex, toIndex);
+      }
+    },
+    [draftStopIds, onReorderDraftStops],
+  );
 
   const showPlannedView =
     uiStatus === 'planned' && tripResponse !== null && !isManualPanelOpen;
@@ -857,7 +1043,7 @@ export function TripSheet({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-body font-medium text-muted">
-                  Thêm điểm bằng tìm kiếm hoặc chạm trên bản đồ (2 - 15 điểm)
+                  Tìm kiếm để thêm điểm, kéo thả để đổi thứ tự (2 - 15 điểm)
                 </p>
                 {tripResponse?.status === 'planned' ? (
                   <button
@@ -877,77 +1063,28 @@ export function TripSheet({
 
               {draftStops.length > 0 ? (
                 <div className="space-y-2">
-                  <ul className="space-y-1.5" aria-label="Danh sách điểm dừng thủ công">
-                    {draftStops.map((stop, index) => {
-                      const stopKey = stop.id ?? `draft-${index}`;
-                      return (
-                        <li
-                          key={stopKey}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-muted px-3 py-2"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => stop.id && onFocusStop(stop.id)}
-                            className="min-w-0 flex-1 text-left focus-visible:outline-none"
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-body font-bold text-muted">{index + 1}.</span>
-                              <span className="truncate text-body font-medium text-ink">
-                                {stop.label ?? 'Điểm dừng'}
-                              </span>
-                            </div>
-                            {stop.is_start || stop.is_end ? (
-                              <div className="mt-0.5 flex flex-wrap gap-1.5 text-body text-muted">
-                                {stop.is_start ? (
-                                  <span className="text-brand">Xuất phát</span>
-                                ) : null}
-                                {stop.is_end ? <span className="text-danger">Kết thúc</span> : null}
-                              </div>
-                            ) : null}
-                          </button>
-
-                          <div className="flex shrink-0 items-center gap-1">
-                            {stop.id && !stop.is_start ? (
-                              <button
-                                type="button"
-                                onClick={() => stop.id && onSetDraftStopRole(stop.id, 'start')}
-                                className="min-h-11 rounded border border-line px-2 text-body font-medium text-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-                              >
-                                Đặt đầu
-                              </button>
-                            ) : null}
-                            {stop.id ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  stop.id &&
-                                  onSetDraftStopRole(stop.id, stop.is_end ? 'middle' : 'end')
-                                }
-                                className={cn(
-                                  'min-h-11 rounded border px-2 text-body font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger',
-                                  stop.is_end
-                                    ? 'border-danger-border bg-danger-soft text-danger'
-                                    : 'border-line text-muted hover:bg-surface-hover',
-                                )}
-                              >
-                                {stop.is_end ? 'Bỏ cuối' : 'Đặt cuối'}
-                              </button>
-                            ) : null}
-                            {stop.id ? (
-                              <button
-                                type="button"
-                                onClick={() => stop.id && onRemoveDraftStop(stop.id)}
-                                aria-label={`Xóa ${stop.label ?? 'điểm dừng'}`}
-                                className="min-h-11 rounded border border-line px-2.5 text-body font-medium text-muted hover:border-danger-border hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
-                              >
-                                Xóa
-                              </button>
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={handleDraftDragEnd}
+                  >
+                    <SortableContext items={draftStopIds} strategy={verticalListSortingStrategy}>
+                      <ul className="space-y-1.5" aria-label="Danh sách điểm dừng thủ công">
+                        {draftStops.map((stop, index) => (
+                          <SortableDraftStopItem
+                            key={draftStopIds[index]}
+                            id={draftStopIds[index]}
+                            stop={stop}
+                            index={index}
+                            canDrag={draftStops.length > 1}
+                            onFocusStop={onFocusStop}
+                            onSetDraftStopRole={onSetDraftStopRole}
+                            onRemoveDraftStop={onRemoveDraftStop}
+                          />
+                        ))}
+                      </ul>
+                    </SortableContext>
+                  </DndContext>
 
                   <button
                     type="button"
