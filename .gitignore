@@ -37,12 +37,15 @@ data/testing/
 
 # Local QA scripts
 /script/qa/
+/script/local/
 
 # IDE & OS
 .vscode/
 .idea/
 Thumbs.db
 .DS_Store
+
+/infra/cloudformation/.aws-sam/
 
 # Agent configuration and working notes
 .agents/

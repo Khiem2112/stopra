@@ -8,7 +8,7 @@ x-backend-environment: &backend-environment
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   CORS_ORIGINS: ${CORS_ORIGINS:-}
   TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-127.0.0.1,::1,172.30.14.2}
-  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-stopra}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-stopra}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-stopra}:${POSTGRES_PASSWORD_URLENCODED:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}}@postgres:5432/${POSTGRES_DB:-stopra}
   REDIS_URL: redis://redis:6379/0
   OSRM_BASE_URL: http://osrm:5000
   OSRM_TIMEOUT_SECONDS: ${OSRM_TIMEOUT_SECONDS:-3.0}
@@ -147,9 +147,11 @@ services:
     <<: *stopra-service
     image: cloudflare/cloudflared:2026.11.2
     container_name: stopra-cloudflared
-    command: tunnel --no-autoupdate run
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
     environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set the tunnel token}
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
       gateway:
         condition: service_healthy
