@@ -267,32 +267,27 @@ export function PromptBar({
           onKeyDown={handleMenuKeyDown}
           className="mb-2 max-h-[68dvh] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-3 shadow-xl backdrop-blur"
         >
-          <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-line pb-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex h-6 items-center rounded-md bg-brand-soft px-2 text-body font-bold tracking-wide text-brand">
-                STOPRA
-              </span>
-              <span className="text-body font-medium text-muted">Tùy chọn</span>
-              {osrmDown ? (
-                <span className="rounded-md border border-warning-border bg-warning-soft px-2 py-0.5 text-body font-medium text-warning">
-                  Chỉ đường tạm gián đoạn
-                </span>
-              ) : null}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => closeMenu(true)}
-              aria-label="Đóng tùy chọn"
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-            >
-              <CloseIcon />
-            </button>
-          </div>
-
           <div className="space-y-3">
             <section aria-label="Gợi ý">
-              <h2 className="mb-1.5 text-body font-semibold text-muted">Gợi ý</h2>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-body font-semibold text-muted">Gợi ý</h2>
+                  {osrmDown ? (
+                    <span className="rounded-md border border-warning-border bg-warning-soft px-2 py-0.5 text-body font-medium text-warning">
+                      Chỉ đường tạm gián đoạn
+                    </span>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => closeMenu(true)}
+                  aria-label="Đóng tùy chọn"
+                  className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-ink transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+                >
+                  <CloseIcon />
+                </button>
+              </div>
               <div className="flex flex-col gap-1.5">
                 {SAMPLE_PROMPTS.map((sample) => (
                   <button

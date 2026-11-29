@@ -946,27 +946,6 @@ export function TripSheet({
 
           {showPlannedView ? (
             <div className="space-y-3">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl border border-line bg-surface-muted p-2.5">
-                  <div className="text-body text-muted">Quãng đường</div>
-                  <div className="mt-0.5 text-body font-bold text-ink">
-                    {formatDistanceMeters(tripResponse.total_distance_meters)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-line bg-surface-muted p-2.5">
-                  <div className="text-body text-muted">Thời gian</div>
-                  <div className="mt-0.5 text-body font-bold text-ink">
-                    {formatDurationSeconds(tripResponse.total_duration_seconds)}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-line bg-surface-muted p-2.5">
-                  <div className="text-body text-muted">Điểm dừng</div>
-                  <div className="mt-0.5 text-body font-bold text-ink">
-                    {tripResponse.stops.length} điểm
-                  </div>
-                </div>
-              </div>
-
               <ol className="space-y-2" aria-label="Thứ tự các điểm dừng">
                 {tripResponse.stops.map((stop) => {
                   const isFocused = focusedStopId === stop.id;
