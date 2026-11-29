@@ -95,15 +95,15 @@ def schedule(
     if maximum > request.budget_vnd:
         return None, None, "Các khoản đã có giá vượt ngân sách. Hãy tăng ngân sách hoặc bỏ điểm ghim."
     matches = sum(len(set(place.metadata.interests) & set(request.interests)) for place in visits)
-    reasons = [f"Có {matches} lượt khớp sở thích từ nội dung đã duyệt."]
+    reasons = [f"Khớp {matches} sở thích bạn đã chọn."]
     if strategy == "saving":
-        reasons.append("Ưu tiên cận trên giá đã xác minh; không bảo đảm rẻ nhất toàn bộ địa điểm.")
+        reasons.append("Ưu tiên các địa điểm có chi phí thấp trong danh sách có giá tham khảo.")
     if strategy == "less_travel":
-        reasons.append("Ưu tiên địa điểm gần; thời gian trên tuyến được tính lại bằng bộ định tuyến.")
+        reasons.append("Ưu tiên các địa điểm gần nhau để giảm thời gian di chuyển.")
     if missing:
-        reasons.append("Chưa đủ giá: không thể khẳng định tổng đầy đủ nằm trong ngân sách.")
+        reasons.append("Một số điểm chưa có giá tham khảo nên tổng chi phí thực tế có thể cao hơn.")
     if route.routing_mode == "fallback_haversine":
-        reasons.append("Tuyến thẳng dự phòng: lịch là ước lượng, chưa bảo đảm thời gian đường bộ.")
+        reasons.append("Thời gian di chuyển hiện được ước tính theo đường thẳng.")
     identity = ",".join(str(place.id) for place in visits)
     return DayAlternative(
         id=hashlib.sha256(identity.encode()).hexdigest()[:20], strategy=strategy, reasons=reasons,
@@ -133,8 +133,8 @@ class TourismService:
                 fixed = {place.id: place for place in await self.repository.get_places(ids)}
                 if any(i not in fixed or not fixed[i].metadata.in_hcmc for i in ids):
                     response.messages.append(
-                        "Điểm đầu/cuối/ghim chưa được xuất bản hoặc đã ngừng hoạt động. "
-                        "Hãy chọn địa điểm đã xác minh tại TP.HCM."
+                        "Một số địa điểm đã chọn hiện không khả dụng tại TP.HCM. "
+                        "Vui lòng chọn địa điểm khác."
                     )
                     return response
                 origin = fixed[request.start_place_id]
@@ -150,8 +150,8 @@ class TourismService:
                 eligible_by_id = {p.id: p for p in eligible}
                 if any(i not in eligible_by_id for i in request.required_place_ids):
                     response.messages.append(
-                        "Điểm ghim thiếu giờ mở cửa/thời lượng hợp lệ hoặc dữ liệu quá 90 ngày. "
-                        "Hãy xác minh nội dung hoặc bỏ ghim."
+                        "Điểm ghim chưa có đủ thông tin giờ mở cửa cập nhật. "
+                        "Vui lòng chọn điểm khác hoặc bỏ ghim."
                     )
                     return response
                 eligible = [eligible_by_id[i] for i in request.required_place_ids] + [
@@ -159,8 +159,8 @@ class TourismService:
                 ][:max(0, 30-len(request.required_place_ids))]
                 if not eligible:
                     response.messages.append(
-                        "Chưa có địa điểm du lịch đủ dữ liệu đã duyệt. "
-                        "Admin cần bổ sung nội dung, giờ mở cửa và nguồn xác minh qua API."
+                        "Hiện chưa có đủ địa điểm phù hợp tại khu vực này. "
+                        "Vui lòng thử lại với điều kiện khác."
                     )
                     return response
                 seen: set[frozenset[int]] = set()
@@ -190,7 +190,7 @@ class TourismService:
                             )
                             result, failed_id, reason = schedule(request, selected, route, strategy)
                         except RoutingValidationError:
-                            result, reason = None, "Có điểm không thể đi tới bằng graph ô tô hiện tại."
+                            result, reason = None, "Có điểm không thể di chuyển tới bằng ô tô."
                         if result:
                             key = frozenset(p.id for p in selected)
                             if key not in seen:
@@ -212,11 +212,11 @@ class TourismService:
                 await self.repository.session.rollback()
         if len(response.alternatives) < 3:
             response.messages.append(
-                "Tìm kiếm có giới hạn chưa tìm được ba tập điểm khác nhau thỏa ràng buộc; "
-                "không nhân bản lịch. Có thể đổi sở thích, bỏ ghim hoặc tăng thời gian."
+                "Chưa tìm thêm được phương án khác thỏa mãn tất cả điều kiện. "
+                "Bạn có thể thay đổi sở thích, bỏ ghim hoặc tăng thời gian."
             )
         if response.incomplete_search:
-            response.messages.append("Đã hết giới hạn tính toán; chỉ hiển thị phương án hoàn thành.")
+            response.messages.append("Chỉ hiển thị các phương án tìm được trong thời gian cho phép.")
         return response
 
     @staticmethod

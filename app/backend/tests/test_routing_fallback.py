@@ -330,7 +330,7 @@ async def test_osrm_timeout_triggers_deterministic_haversine_fallback_preserving
 
     assert result.routing_mode == "fallback_haversine"
     assert result.warning is not None
-    assert "straight-line" in result.warning.lower()
+    assert "đường thẳng" in result.warning.lower()
 
     # From ben-thanh, nearest unpinned stop is notre-dame, then landmark-81, then pinned tao-dan.
     assert [stop.id for stop in result.ordered_stops] == [
@@ -563,7 +563,7 @@ async def test_osrm_failure_with_preserve_order_keeps_exact_sequence_and_fallbac
 
     assert result.routing_mode == "fallback_haversine"
     assert result.warning is not None
-    assert "straight-line" in result.warning.lower()
+    assert "đường thẳng" in result.warning.lower()
     assert [stop.id for stop in result.ordered_stops] == [
         "ben-thanh",
         "landmark-81",

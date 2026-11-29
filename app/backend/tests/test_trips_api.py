@@ -297,7 +297,7 @@ def test_plan_trip_osrm_failure_falls_back_to_haversine() -> None:
             assert data["status"] == "planned"
             assert data["routing_mode"] == "fallback_haversine"
             assert data["warning"] is not None
-            assert "straight-line" in data["warning"].lower()
+            assert "đường thẳng" in data["warning"].lower()
             assert data["total_distance_meters"] > 0.0
             assert data["geometry"]["type"] == "LineString"
             assert len(data["geometry"]["coordinates"]) == 3
@@ -1095,7 +1095,7 @@ def test_add_stop_osrm_outage_falls_back_preserving_order_and_never_overwrites_s
             assert add_data["status"] == "planned"
             assert add_data["routing_mode"] == "fallback_haversine"
             assert add_data["warning"] is not None
-            assert "straight-line" in add_data["warning"].lower()
+            assert "đường thẳng" in add_data["warning"].lower()
             assert [s["id"] for s in add_data["stops"]] == [
                 "ben-thanh",
                 "landmark-81",

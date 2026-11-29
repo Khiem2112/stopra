@@ -456,8 +456,8 @@ class TripService:
                 legs=[],
                 routing_mode=None,
                 warning=(
-                    "Some stops could not be matched cleanly in Ho Chi Minh City. "
-                    "Please pick a candidate or tap a location on the map."
+                    "Một số điểm dừng chưa xác định chính xác tại TP.HCM. "
+                    "Vui lòng chọn gợi ý hoặc chạm trực tiếp trên bản đồ."
                 ),
                 cache_hit=False,
                 duration_ms=total_elapsed,
@@ -1052,7 +1052,7 @@ class TripService:
                 resolved.append(
                     ResolvedStopDraft(
                         id="stop-start",
-                        label=current_location.label or "Current Location",
+                        label=current_location.label or "Vị trí hiện tại",
                         lat=current_location.lat,
                         lng=current_location.lng,
                         is_start=True,
@@ -1065,11 +1065,11 @@ class TripService:
                 unresolved.append(
                     UnresolvedStopInfo(
                         stop_id="stop-start",
-                        original_query="Starting location",
+                        original_query="Điểm xuất phát",
                         reason="missing_start_location",
                         message=(
-                            "No starting point was specified. "
-                            "Use your current GPS location or select a starting pin on the map."
+                            "Chưa xác định điểm xuất phát. "
+                            "Bạn có thể dùng vị trí hiện tại hoặc chọn trên bản đồ."
                         ),
                         is_start=True,
                         is_end=False,
@@ -1131,7 +1131,7 @@ class TripService:
                 resolved_out.append(
                     ResolvedStopDraft(
                         id=stop_id,
-                        label=current_location.label or intent.original_text or "Current Location",
+                        label=current_location.label or intent.original_text or "Vị trí hiện tại",
                         lat=current_location.lat,
                         lng=current_location.lng,
                         is_start=is_start,
@@ -1144,11 +1144,11 @@ class TripService:
                 unresolved_out.append(
                     UnresolvedStopInfo(
                         stop_id=stop_id,
-                        original_query=intent.original_text or "Current location",
+                        original_query=intent.original_text or "Vị trí hiện tại",
                         reason="missing_current_location",
                         message=(
-                            "Current GPS location is not available. "
-                            "Enable device location or pick a starting pin on the map."
+                            "Chưa có vị trí hiện tại. "
+                            "Hãy bật định vị hoặc chọn điểm xuất phát trên bản đồ."
                         ),
                         is_start=is_start,
                         is_end=is_end,
@@ -1201,7 +1201,7 @@ class TripService:
                 resolved.append(
                     ResolvedStopDraft(
                         id=stop_id,
-                        label=stop.label or stop.address or f"Stop {idx + 1}",
+                        label=stop.label or stop.address or f"Điểm dừng {idx + 1}",
                         lat=stop.lat,
                         lng=stop.lng,
                         is_start=stop.is_start,
@@ -1280,7 +1280,7 @@ class TripService:
                 stop_id=stop_id,
                 original_query=display_fallback,
                 reason="not_found",
-                message=f"Could not find a confident match for '{display_fallback}' in Ho Chi Minh City.",
+                message=f"Chưa tìm thấy địa điểm khớp chính xác cho '{display_fallback}' tại TP.HCM.",
                 is_start=is_start,
                 is_end=is_end,
                 candidates=search_result.candidates,
@@ -1334,9 +1334,7 @@ class TripService:
                     stop_id=stop_id,
                     original_query=original_text,
                     reason="not_found",
-                    message=(
-                        f"Could not locate reference landmark '{landmark_query}' in Ho Chi Minh City."
-                    ),
+                    message=f"Không tìm thấy địa danh '{landmark_query}' tại TP.HCM.",
                     is_start=is_start,
                     is_end=is_end,
                     candidates=nearby_result.candidates,
@@ -1350,8 +1348,8 @@ class TripService:
                 original_query=original_text,
                 reason="category_not_found",
                 message=(
-                    f"No matching '{nearby_result.category}' found within "
-                    f"{nearby_result.radius_meters}m of '{nearby_result.landmark.name}'."
+                    f"Không tìm thấy địa điểm phù hợp trong bán kính "
+                    f"{nearby_result.radius_meters} m quanh '{nearby_result.landmark.name}'."
                 ),
                 is_start=is_start,
                 is_end=is_end,
