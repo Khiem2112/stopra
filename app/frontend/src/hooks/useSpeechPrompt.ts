@@ -307,7 +307,7 @@ export function useSpeechPrompt(): UseSpeechPromptResult {
       cancelListening();
       setUseBrowserFallback(offerBrowser && Recognition !== null);
       setError(offerBrowser && Recognition
-        ? 'Chuyển giọng nói thành văn bản tạm gián đoạn. Bạn có thể thử nhận dạng của trình duyệt.'
+        ? 'Nhận dạng giọng nói tạm gián đoạn. Nhấn lại micro để thử cách khác hoặc nhập bằng bàn phím.'
         : message);
     };
 

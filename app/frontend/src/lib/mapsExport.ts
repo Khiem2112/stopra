@@ -22,7 +22,7 @@ export function googleMapsChunks(points: readonly CoordinateInput[]): string[] {
       last -= 1;
       url = directionsUrl(points.slice(first, last+1));
     }
-    if (url.length > 2048) throw new Error('Chặng vượt giới hạn URL của Google Maps.');
+    if (url.length > 2048) throw new Error('Chặng đường quá dài để mở trực tiếp trên Google Maps.');
     urls.push(url);
     first = last;
   }

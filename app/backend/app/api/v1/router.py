@@ -27,10 +27,16 @@ from app.repositories.place_repository import PlaceRepository
 from app.repositories.trip_repository import TripRepository
 from app.schemas.geocoding import CategoryNearbyResult, GeocodeSearchResult
 from app.schemas.health import ComponentStatus, HealthResponse, MetricsResponse
-from app.schemas.trip import TripDetailResponse, TripPlanRequest, TripPlanResponse
+from app.schemas.trip import (
+    AddStopToRouteRequest,
+    AddStopToRouteResponse,
+    TripDetailResponse,
+    TripPlanRequest,
+    TripPlanResponse,
+)
 from app.services.geocoding_service import GeocodingService
 from app.services.routing_service import RoutingService, RoutingValidationError
-from app.services.trip_service import TripService
+from app.services.trip_service import MaxTripStopsExceededError, TripService
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -261,6 +267,77 @@ async def plan_trip(
             content={
                 "code": exc.code,
                 "message": exc.message,
+                "request_id": request_id,
+            },
+        )
+    except RoutingValidationError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": "INVALID_TRIP_STOPS",
+                "message": str(exc),
+                "request_id": request_id,
+            },
+        )
+
+
+@api_v1_router.post(
+    "/trips/add-stop",
+    response_model=AddStopToRouteResponse,
+    tags=["trips"],
+)
+async def add_stop_to_route(
+    payload: AddStopToRouteRequest,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    osrm_client: Annotated[OSRMClient, Depends(get_osrm_client)],
+    redis_client: Annotated[RedisCacheClient, Depends(get_redis_client)],
+    llm_client: Annotated[LLMClient, Depends(get_llm_client)],
+    metrics: Annotated[MetricsRegistry, Depends(get_metrics_registry)],
+) -> AddStopToRouteResponse | JSONResponse:
+    """Insert one stop into an active route without mutating any saved trip snapshot."""
+    rate_limit_response = await _enforce_rate_limit(
+        scope="trips_plan",
+        request=request,
+        redis_client=redis_client,
+        metrics=metrics,
+    )
+    if rate_limit_response is not None:
+        return rate_limit_response
+
+    request_id = get_request_id(request)
+    trip_service = TripService(
+        session=session,
+        geocoding_service=GeocodingService(
+            repository=PlaceRepository(session),
+            cache_client=redis_client,
+        ),
+        routing_service=RoutingService(osrm_client=osrm_client),
+        trip_repository=TripRepository(session),
+        llm_client=llm_client,
+        redis_client=redis_client,
+        metrics=metrics,
+        agent_log_repository=AgentLogRepository(session),
+    )
+
+    try:
+        return await trip_service.add_stop_to_route(payload, request_id=request_id)
+    except LLMParserError as exc:
+        status_code = _LLM_ERROR_HTTP_STATUS.get(exc.code, exc.status_code)
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "code": exc.code,
+                "message": exc.message,
+                "request_id": request_id,
+            },
+        )
+    except MaxTripStopsExceededError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": "MAX_TRIP_STOPS_EXCEEDED",
+                "message": str(exc),
                 "request_id": request_id,
             },
         )

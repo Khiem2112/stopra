@@ -50,14 +50,80 @@ export function formatConfidencePercent(confidence: number | null): string | nul
   return `${Math.round(confidence * 100)}%`;
 }
 
+export function formatCoordinates(lat: number, lng: number): string {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return '';
+  }
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
+const PLACE_CATEGORY_LABELS: Record<string, string> = {
+  cafe: 'Quán cà phê',
+  coffee: 'Quán cà phê',
+  restaurant: 'Nhà hàng',
+  fast_food: 'Đồ ăn nhanh',
+  food_court: 'Khu ẩm thực',
+  bar: 'Quán bar',
+  pub: 'Quán pub',
+  hospital: 'Bệnh viện',
+  clinic: 'Phòng khám',
+  pharmacy: 'Nhà thuốc',
+  park: 'Công viên',
+  garden: 'Vườn',
+  museum: 'Bảo tàng',
+  gallery: 'Phòng trưng bày',
+  attraction: 'Điểm tham quan',
+  monument: 'Di tích',
+  hotel: 'Khách sạn',
+  hostel: 'Nhà nghỉ',
+  school: 'Trường học',
+  college: 'Cao đẳng',
+  university: 'Đại học',
+  fuel: 'Trạm xăng',
+  bank: 'Ngân hàng',
+  atm: 'ATM',
+  supermarket: 'Siêu thị',
+  convenience: 'Cửa hàng tiện lợi',
+  mall: 'Trung tâm thương mại',
+  marketplace: 'Chợ',
+  cinema: 'Rạp chiếu phim',
+  theatre: 'Nhà hát',
+  library: 'Thư viện',
+  post_office: 'Bưu điện',
+  bus_stop: 'Trạm xe buýt',
+  station: 'Nhà ga',
+  ferry_terminal: 'Bến phà',
+  place_of_worship: 'Cơ sở tôn giáo',
+  building: 'Công trình',
+  neighbourhood: 'Khu dân cư',
+  suburb: 'Phường / Khu vực',
+  quarter: 'Khu vực',
+};
+
+export function formatPlaceCategoryLabel(category: string | null): string | null {
+  if (!category) {
+    return null;
+  }
+  const normalized = category.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized in PLACE_CATEGORY_LABELS) {
+    return PLACE_CATEGORY_LABELS[normalized];
+  }
+  return normalized.replace(/[_-]+/g, ' ');
+}
+
 export function formatSourceLabel(source: string | null): string {
   switch (source) {
     case 'gps':
-      return 'GPS';
+      return 'Vị trí hiện tại';
     case 'map_pin':
       return 'Ghim bản đồ';
+    case 'map_feature':
+      return 'Bản đồ';
     case 'postgis_direct':
-      return 'PostGIS';
+      return 'Địa điểm';
     case 'postgis_street_fallback':
       return 'Tuyến đường';
     case 'postgis_category_nearby':
@@ -65,7 +131,7 @@ export function formatSourceLabel(source: string | null): string {
     case 'user_candidate':
       return 'Đã chọn';
     default:
-      return 'Tọa độ đã xác minh';
+      return 'Địa điểm';
   }
 }
 
@@ -94,9 +160,16 @@ export function getFriendlyErrorGuidance(code: string | null, fallbackMessage: s
     case 'LLM_UNAVAILABLE':
     case 'LLM_CONFIG_ERROR':
       return {
-        headline: 'Bộ phân tích ngôn ngữ tạm thời không khả dụng.',
+        headline: 'Tính năng hiểu yêu cầu tự nhiên tạm thời gián đoạn.',
         actionHint:
-          'Bạn vẫn giữ nguyên câu lệnh và có thể thử lại hoặc tìm và thêm điểm dừng thủ công qua PostGIS.',
+          'Nội dung bạn nhập vẫn được giữ nguyên. Bạn có thể thử lại hoặc tìm và thêm điểm dừng thủ công.',
+        suggestManualSearch: true,
+      };
+    case 'LLM_INVALID_SCHEMA':
+      return {
+        headline: 'Chưa nhận diện được rõ các điểm dừng trong yêu cầu.',
+        actionHint:
+          'Hãy viết rõ tên điểm xuất phát và điểm đến hơn, hoặc tìm và thêm điểm dừng thủ công.',
         suggestManualSearch: true,
       };
     case 'RATE_LIMIT_EXCEEDED':
@@ -104,6 +177,13 @@ export function getFriendlyErrorGuidance(code: string | null, fallbackMessage: s
         headline: 'Bạn đang gửi yêu cầu quá nhanh.',
         actionHint: 'Vui lòng chờ vài giây rồi thử lại. Nội dung bạn đã nhập vẫn được giữ nguyên.',
         suggestManualSearch: false,
+      };
+    case 'MAX_TRIP_STOPS_EXCEEDED':
+      return {
+        headline: 'Lộ trình đã đạt giới hạn tối đa 15 điểm dừng.',
+        actionHint:
+          'Vui lòng mở danh sách chỉnh sửa để bỏ bớt điểm dừng trước khi thêm điểm mới.',
+        suggestManualSearch: true,
       };
     case 'LLM_STOP_COUNT_OUT_OF_RANGE':
     case 'INVALID_TRIP_STOPS':

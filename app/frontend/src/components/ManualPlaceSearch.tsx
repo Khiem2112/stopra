@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatConfidencePercent, formatDistanceMeters, formatSourceLabel } from '../lib/format';
+import { formatDistanceMeters } from '../lib/format';
 import { cn } from '../lib/cn';
 import { ApiClientError, searchPlaces } from '../services/api';
 import type { PlaceCandidate } from '../types/trip';
@@ -149,7 +149,6 @@ export function ManualPlaceSearch({
       {candidates.length > 0 ? (
         <ul className="space-y-1.5" aria-label="Kết quả tìm kiếm địa điểm">
           {candidates.map((candidate, index) => {
-            const confidenceText = formatConfidencePercent(candidate.confidence);
             const candidateKey =
               candidate.id !== null
                 ? `${candidate.id}-${candidate.lat}-${candidate.lng}`
@@ -171,17 +170,11 @@ export function ManualPlaceSearch({
                       </div>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-0.5 text-body text-muted">
-                    <span className="rounded bg-surface-soft px-1.5 py-0.5 text-muted">
-                      {formatSourceLabel(candidate.source)}
+                  {candidate.distance_meters !== null ? (
+                    <span className="shrink-0 text-body text-muted">
+                      {formatDistanceMeters(candidate.distance_meters)}
                     </span>
-                    <span>
-                      {confidenceText ? `Tin cậy ${confidenceText}` : null}
-                      {candidate.distance_meters !== null
-                        ? ` · ${formatDistanceMeters(candidate.distance_meters)}`
-                        : null}
-                    </span>
-                  </div>
+                  ) : null}
                 </button>
               </li>
             );

@@ -4,6 +4,16 @@ export type RoutingMode = 'osrm' | 'fallback_haversine';
 
 export type TripPlanStatus = 'planned' | 'needs_disambiguation';
 
+export type AddStopPosition = 'before_end' | 'before_stop' | 'after_stop';
+
+export type AddStopStatus = 'planned' | 'needs_disambiguation' | 'needs_placement_clarification';
+
+export type PlacementClarificationReason =
+  | 'reference_not_found'
+  | 'reference_ambiguous'
+  | 'reference_conflict_start'
+  | 'reference_conflict_end';
+
 export type UnresolvedReason =
   | 'not_found'
   | 'ambiguous'
@@ -48,6 +58,7 @@ export type PlaceCandidate = {
   lat: number;
   lng: number;
   confidence: number;
+  tag_match?: boolean;
   distance_meters: number | null;
   source: PlaceSource;
 };
@@ -60,6 +71,17 @@ export type GeocodeSearchResult = {
   best_match: PlaceCandidate | null;
   cache_hit: boolean;
   needs_disambiguation: boolean;
+};
+
+export type CategoryNearbyResult = {
+  category: string;
+  landmark_query: string;
+  landmark: PlaceCandidate | null;
+  candidates: PlaceCandidate[];
+  resolved: boolean;
+  best_match: PlaceCandidate | null;
+  radius_meters: number;
+  cache_hit: boolean;
 };
 
 export type ExplicitStopInput = {
@@ -160,6 +182,61 @@ export type TripPlanResponse = {
   created_at: string | null;
 };
 
+export type ActiveRouteStopInput = {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  is_start: boolean;
+  is_end: boolean;
+  confidence?: number | null;
+  source?: string | null;
+  address?: string | null;
+};
+
+export type InsertionPositionOption = {
+  insert_index: number;
+  label: string;
+};
+
+export type PlacementClarificationInfo = {
+  reason: PlacementClarificationReason;
+  reference_query: string | null;
+  requested_position: AddStopPosition;
+  message: string;
+  matched_stop_ids: string[];
+  options: InsertionPositionOption[];
+};
+
+export type AddStopToRouteRequest = {
+  current_stops: ActiveRouteStopInput[];
+  prompt?: string;
+  new_stop?: ExplicitStopInput;
+  insert_index?: number;
+  current_location?: CoordinateInput;
+};
+
+export type AddStopToRouteResponse = {
+  status: AddStopStatus;
+  stops: OrderedStop[];
+  total_distance_meters: number;
+  total_duration_seconds: number;
+  geometry: GeoJsonLineString | null;
+  legs: RouteLeg[];
+  routing_mode: RoutingMode | null;
+  warning: string | null;
+  cache_hit: boolean;
+  duration_ms: number;
+  stage_timings_ms: Record<string, number>;
+  llm_provider: string | null;
+  request_id: string;
+  inserted_index: number | null;
+  added_stop_id: string | null;
+  resolved_new_stop: ResolvedStopDraft | null;
+  unresolved_stop: UnresolvedStopInfo | null;
+  placement_clarification: PlacementClarificationInfo | null;
+};
+
 export type ApiErrorPayload = {
   code?: string;
   message?: string;
@@ -173,10 +250,20 @@ export type SamplePromptItem = {
   prompt: string;
 };
 
+export type RouteHistoryItem = {
+  id: string;
+  title: string;
+  prompt: string | null;
+  savedAt: string;
+  trip: TripPlanResponse;
+};
+
 export type MapPickTarget =
   | { kind: 'manual' }
   | { kind: 'start' }
-  | { kind: 'unresolved'; stopId: string; labelHint: string };
+  | { kind: 'unresolved'; stopId: string; labelHint: string }
+  | { kind: 'directions_origin'; destination: SelectedPlace }
+  | { kind: 'add_stop_pin'; labelHint: string; insertIndex: number | null };
 
 export type StopMarkerItem = {
   id: string;
@@ -187,4 +274,26 @@ export type StopMarkerItem = {
   isStart: boolean;
   isEnd: boolean;
   isResolvedDraft?: boolean;
+  address?: string | null;
+  source?: string | null;
+  confidence?: number | null;
+};
+
+export type SelectedPlaceOrigin = 'route_stop' | 'map_feature' | 'map_point' | 'search_result';
+
+export type SelectedPlace = {
+  id: string;
+  name: string;
+  address: string | null;
+  category: string | null;
+  lat: number;
+  lng: number;
+  origin: SelectedPlaceOrigin;
+  isRecognized: boolean;
+  source: string | null;
+  stopId?: string | null;
+  orderIndex?: number | null;
+  isStart?: boolean;
+  isEnd?: boolean;
+  confidence?: number | null;
 };

@@ -220,7 +220,7 @@ async def history(
             if cursor_at.tzinfo is None:
                 raise ValueError
         except (ValueError, KeyError, TypeError, UnicodeError):
-            raise HTTPException(422, "Cursor không hợp lệ.") from None
+            raise HTTPException(422, "Tham số phân trang không hợp lệ.") from None
     records = await HistoryRepository(session).list(
         user["id"], q.strip(), from_date, to_date, archived, cursor_at, cursor_id, limit,
     )
@@ -261,7 +261,7 @@ async def replan(trip_id: UUID, payload: ReplanRequest, user: User,
     request = DayPlanRequest.model_validate(values)
     await session.commit()
     result = await _plan(request, session, routing)
-    result.messages.insert(0, "Đã dùng dữ liệu hiện tại; bản chụp nguồn được giữ nguyên.")
+    result.messages.insert(0, "Đã lập lại theo thông tin mới nhất; kế hoạch cũ vẫn được giữ nguyên.")
     return result
 
 
@@ -281,7 +281,7 @@ async def create_share(trip_id: UUID, user: User, session: Session) -> Any:
         raise _not_found()
     snapshot = public_snapshot(DayAlternative.model_validate(record["snapshot"]))
     if len(snapshot["visits"]) < 2:
-        raise HTTPException(422, "Cần ít nhất hai POI công khai sau khi ẩn điểm riêng tư.")
+        raise HTTPException(422, "Cần ít nhất 2 địa điểm công khai để chia sẻ.")
     token = secrets.token_urlsafe(32)
     share = await repository.create_share(user["id"], trip_id, hash_token(token), snapshot)
     if share is None:

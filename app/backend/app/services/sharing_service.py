@@ -21,6 +21,6 @@ def public_snapshot(alternative: DayAlternative) -> dict[str, Any]:
     return {
         "schema_version": 1, "visits": visits, "cost": alternative.cost.model_dump(mode="json"),
         "estimated_schedule": alternative.estimated_schedule, "travel_mode": "driving",
-        "notice": "Bản chụp cố định; đã ẩn điểm xuất phát, điểm cuối riêng tư và tuyến gốc. "
-                  "Google Maps tự tính lại đường đi và thời gian.",
+        "notice": "Lịch trình được chia sẻ cố định; điểm xuất phát và điểm cuối riêng tư đã được ẩn. "
+                  "Google Maps sẽ tự tính lại đường đi và thời gian.",
     }

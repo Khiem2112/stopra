@@ -46,7 +46,7 @@ export function useDayPlanner(): UseDayPlannerResult {
   const select = useCallback((id: string): void => { cancelPending(); setSelectedId(id); }, [cancelPending]);
   const showSnapshot = useCallback((trip: SavedTrip): void => {
     cancelPending(); setError(null); setSelectedId(trip.snapshot.id);
-    setResult({ plan_id: null, plan_token: null, alternatives: [trip.snapshot], messages: ['Bản chụp kế hoạch đã lưu; chưa tính lại theo dữ liệu hiện tại.'], incomplete_search: false, routing_calls: 0 });
+    setResult({ plan_id: null, plan_token: null, alternatives: [trip.snapshot], messages: ['Đang xem kế hoạch đã lưu; chưa tính lại theo thông tin mới nhất.'], incomplete_search: false, routing_calls: 0 });
   }, [cancelPending]);
   const reset = useCallback((): void => {
     cancelPending(); setResult(null); setSelectedId(null); setError(null);

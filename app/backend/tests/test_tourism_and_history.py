@@ -338,7 +338,7 @@ async def test_unreachable_is_not_fallback_but_outage_is_labelled() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(
         lambda request: httpx.Response(200, json={"code": "NoRoute"})
     )) as client:
-        with pytest.raises(ValueError, match="không tìm thấy"):
+        with pytest.raises(ValueError, match="(?i)không tìm thấy"):
             await RoutingService(OSRMClient(base_url="https://osrm.test", http_client=client)) \
                 .plan_route([stop, end], preserve_order=True, reject_unreachable=True)
     async with httpx.AsyncClient(transport=httpx.MockTransport(

@@ -20,8 +20,8 @@ EARTH_RADIUS_METERS = 6_371_000.0
 FALLBACK_URBAN_SPEED_KMH = 25.0
 FALLBACK_URBAN_SPEED_MPS = (FALLBACK_URBAN_SPEED_KMH * 1000.0) / 3600.0
 FALLBACK_WARNING_MESSAGE = (
-    "OSRM road routing is temporarily unavailable. "
-    "Showing estimated straight-line order, distance, and duration."
+    "Hệ thống chỉ đường tạm thời gián đoạn. "
+    "Thứ tự, khoảng cách và thời gian dưới đây chỉ là ước tính theo đường thẳng."
 )
 
 logger = structlog.get_logger(__name__)
@@ -345,7 +345,7 @@ class RoutingService:
             )
         except OSRMClientError as exc:
             if reject_unreachable and exc.osrm_code in {"NoRoute", "NoTrip", "NoSegment"}:
-                raise RoutingValidationError("OSRM không tìm thấy đường tới điểm đã chọn.") from exc
+                raise RoutingValidationError("Không tìm thấy đường đi tới điểm đã chọn.") from exc
             logger.warning(
                 "osrm_routing_fallback",
                 request_id=request_id,

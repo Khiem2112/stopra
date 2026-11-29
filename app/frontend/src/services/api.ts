@@ -1,4 +1,7 @@
 import type {
+  AddStopToRouteRequest,
+  AddStopToRouteResponse,
+  CategoryNearbyResult,
   ExplicitTripPlanRequest,
   GeocodeSearchResult,
   HealthStatus,
@@ -129,6 +132,25 @@ export async function searchPlaces(
   });
 }
 
+export async function searchPlacesNearLandmark(
+  category: string,
+  landmark: string,
+  radiusMeters = 1000,
+  limit = 5,
+  signal?: AbortSignal,
+): Promise<CategoryNearbyResult> {
+  const params = new URLSearchParams({
+    category: category.trim(),
+    landmark: landmark.trim(),
+    radius_meters: String(radiusMeters),
+    limit: String(limit),
+  });
+  return requestJson<CategoryNearbyResult>(`/geocode?${params.toString()}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
 export async function planTripFromPrompt(
   payload: PromptTripPlanRequest,
   signal?: AbortSignal,
@@ -145,6 +167,17 @@ export async function planTripFromStops(
   signal?: AbortSignal,
 ): Promise<TripPlanResponse> {
   return requestJson<TripPlanResponse>('/trips/plan', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export async function addStopToRoute(
+  payload: AddStopToRouteRequest,
+  signal?: AbortSignal,
+): Promise<AddStopToRouteResponse> {
+  return requestJson<AddStopToRouteResponse>('/trips/add-stop', {
     method: 'POST',
     body: JSON.stringify(payload),
     signal,
