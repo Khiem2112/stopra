@@ -54,7 +54,7 @@ export function SavedTripActions({ trip, onChange }: SavedTripActionsProps) {
       <button type="button" disabled={pending || trip.archived} onClick={() => void perform(() => getSharePreview(trip.id), setPreview)} className="min-h-11 rounded-lg border border-brand-border px-3 text-body text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Xem trước dữ liệu chia sẻ</button>
     </div>
     {preview ? <div className="space-y-3 rounded-lg border border-warning-border p-3">
-      <p className="text-body font-semibold">Ai có link đều xem được các dữ liệu sau trong 7 ngày. Đây là bản chụp cố định, không cập nhật khi bạn lập lại.</p>
+      <p className="text-body font-semibold">Ai có liên kết đều xem được nội dung sau trong 7 ngày. Liên kết cố định và không tự cập nhật khi bạn lập lại lịch.</p>
       <PublicItinerary snapshot={preview} />
       <button type="button" disabled={pending || trip.archived || preview.visits.length < 2} onClick={() => void perform(() => createShare(trip.id), (created) => {
         setLink({ id: created.id, url: new URL(created.path, window.location.origin).toString() });
@@ -62,13 +62,13 @@ export function SavedTripActions({ trip, onChange }: SavedTripActionsProps) {
         void refreshShares();
       })}
         className="min-h-11 rounded-lg bg-brand px-3 text-body text-white hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Tạo link công khai 7 ngày</button>
-      {preview.visits.length < 2 ? <p className="text-body text-warning">Cần hai POI sau khi ẩn các điểm riêng tư.</p> : null}
+      {preview.visits.length < 2 ? <p className="text-body text-warning">Cần ít nhất 2 địa điểm công khai để chia sẻ.</p> : null}
     </div> : null}
     {link ? <div className="space-y-2">
       <label className="block text-body">Link để sao chép thủ công<input readOnly value={link.url} onFocus={(event) => event.target.select()} className="min-h-11 w-full rounded-lg border border-line px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring" /></label>
       <div className="flex gap-2">
         <button type="button" disabled={pending} onClick={() => void perform(async () => {
-          if (!navigator.clipboard) throw new Error('Trình duyệt không có Clipboard. Hãy chọn link và sao chép thủ công.');
+          if (!navigator.clipboard) throw new Error('Không thể tự sao chép. Hãy chọn link và sao chép thủ công.');
           await navigator.clipboard.writeText(link.url);
         }, () => setMessage('Đã sao chép link.'))} className="min-h-11 rounded-lg border border-line px-3 text-body hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Sao chép link</button>
         <a href={link.url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg border border-line px-3 text-body hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">Mở link</a>

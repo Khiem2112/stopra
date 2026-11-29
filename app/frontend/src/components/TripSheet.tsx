@@ -2,10 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { cn } from '../lib/cn';
 import {
-  formatConfidencePercent,
   formatDistanceMeters,
   formatDurationSeconds,
-  formatSourceLabel,
   formatUnresolvedReason,
   getFriendlyErrorGuidance,
 } from '../lib/format';
@@ -149,7 +147,6 @@ function UnresolvedStopCard({
           </p>
           <ul className="space-y-1.5">
             {unresolved.candidates.map((candidate, index) => {
-              const confidenceText = formatConfidencePercent(candidate.confidence);
               const key =
                 candidate.id !== null
                   ? `${candidate.id}-${candidate.lat}-${candidate.lng}`
@@ -169,9 +166,11 @@ function UnresolvedStopCard({
                         </div>
                       ) : null}
                     </div>
-                    <span className="shrink-0 text-body text-muted">
-                      {confidenceText ?? formatSourceLabel(candidate.source)}
-                    </span>
+                    {candidate.distance_meters !== null ? (
+                      <span className="shrink-0 text-body text-muted">
+                        {formatDistanceMeters(candidate.distance_meters)}
+                      </span>
+                    ) : null}
                   </button>
                 </li>
               );
@@ -182,7 +181,7 @@ function UnresolvedStopCard({
 
       <div className="border-t border-line pt-2">
         <p className="mb-1.5 text-body font-medium text-muted">
-          Hoặc tìm địa điểm khác trong dữ liệu PostGIS
+          Hoặc tìm địa điểm khác
         </p>
         <ManualPlaceSearch
           initialQuery={needsLocationShortcut ? '' : unresolved.original_query}
@@ -336,11 +335,10 @@ function AddStopStatusCard({
         {unresolved.candidates.length > 0 ? (
           <div className="space-y-1.5">
             <p className="text-body font-medium uppercase tracking-wider text-muted">
-              Gợi ý PostGIS
+              Gợi ý gần nhất
             </p>
             <ul className="space-y-1.5" aria-label="Gợi ý điểm dừng mới">
               {unresolved.candidates.map((candidate, index) => {
-                const confidenceText = formatConfidencePercent(candidate.confidence);
                 const key =
                   candidate.id !== null
                     ? `${candidate.id}-${candidate.lat}-${candidate.lng}`
@@ -358,9 +356,11 @@ function AddStopStatusCard({
                           <div className="truncate text-body text-muted">{candidate.address}</div>
                         ) : null}
                       </div>
-                      <span className="shrink-0 text-body text-muted">
-                        {confidenceText ?? formatSourceLabel(candidate.source)}
-                      </span>
+                      {candidate.distance_meters !== null ? (
+                        <span className="shrink-0 text-body text-muted">
+                          {formatDistanceMeters(candidate.distance_meters)}
+                        </span>
+                      ) : null}
                     </button>
                   </li>
                 );
@@ -371,7 +371,7 @@ function AddStopStatusCard({
 
         <div className="border-t border-line pt-2">
           <p className="mb-1.5 text-body font-medium text-muted">
-            Hoặc tìm địa điểm khác trong dữ liệu PostGIS
+            Hoặc tìm địa điểm khác
           </p>
           <ManualPlaceSearch
             initialQuery={unresolved.original_query}
@@ -565,10 +565,10 @@ export function TripSheet({
               </p>
               {isFallback ? (
                 <p className="mt-0.5 text-body font-medium text-warning">
-                  Tuyến dự phòng (ước tính đường chim bay)
+                  Lộ trình ước tính (đường chim bay)
                 </p>
               ) : (
-                <p className="mt-0.5 text-body text-muted">Tối ưu theo đường bộ OSRM</p>
+                <p className="mt-0.5 text-body text-muted">Lộ trình theo đường bộ</p>
               )}
             </div>
 
@@ -618,8 +618,8 @@ export function TripSheet({
           {showPlannedView ? (
             <p className="text-body text-muted">
               {isFallbackRouting
-                ? 'Tuyến dự phòng · Ước tính đường chim bay'
-                : 'Tối ưu theo đường bộ OSRM'}
+                ? 'Lộ trình ước tính · Đường chim bay'
+                : 'Lộ trình theo đường bộ'}
             </p>
           ) : null}
         </div>
@@ -709,11 +709,11 @@ export function TripSheet({
               className="rounded-xl border border-warning-border bg-warning-soft p-3 text-body text-warning"
             >
               <p className="font-semibold text-warning">
-                Chế độ dự phòng: Ước tính đường thẳng (Haversine)
+                Đang hiển thị lộ trình ước tính (đường chim bay)
               </p>
               <p className="mt-1 text-warning">
-                Dịch vụ chỉ đường OSRM tạm thời không phản hồi. Thứ tự điểm dừng và khoảng cách dưới
-                đây là ước tính đường chim bay, không phải lộ trình theo mặt đường thực tế.
+                Hệ thống chỉ đường tạm thời gián đoạn. Thứ tự điểm dừng, khoảng cách và thời gian
+                dưới đây chỉ là ước tính theo đường thẳng, chưa phải lộ trình theo mặt đường thực tế.
               </p>
             </div>
           ) : null}
@@ -723,7 +723,7 @@ export function TripSheet({
               <div className="flex items-center justify-between text-body text-muted">
                 <span className="font-medium text-brand">
                   {loadingStage === 'parsing'
-                    ? 'Đang phân tích điểm dừng và tìm tọa độ PostGIS...'
+                    ? 'Đang phân tích điểm dừng...'
                     : 'Đang tối ưu thứ tự điểm dừng và tính tuyến đường...'}
                 </span>
               </div>
@@ -783,35 +783,8 @@ export function TripSheet({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-body">
-                <span
-                  className={cn(
-                    'rounded-md border px-2 py-0.5 font-semibold',
-                    tripResponse.routing_mode === 'fallback_haversine'
-                      ? 'border-warning-border bg-warning-soft text-warning'
-                      : 'border-brand-border bg-brand-soft text-brand',
-                  )}
-                >
-                  {tripResponse.routing_mode === 'fallback_haversine'
-                    ? 'Fallback Haversine'
-                    : 'OSRM'}
-                </span>
-                <span className="rounded-md border border-line bg-surface-soft px-2 py-0.5 text-ink">
-                  {tripResponse.cache_hit ? 'Cache hit' : 'Live'}
-                </span>
-                <span className="rounded-md border border-line bg-surface-soft px-2 py-0.5 text-muted">
-                  {Math.round(tripResponse.duration_ms)} ms
-                </span>
-                {tripResponse.llm_provider ? (
-                  <span className="rounded-md border border-line bg-surface-soft px-2 py-0.5 text-muted">
-                    AI: {tripResponse.llm_provider}
-                  </span>
-                ) : null}
-              </div>
-
               <ol className="space-y-2" aria-label="Thứ tự các điểm dừng">
                 {tripResponse.stops.map((stop) => {
-                  const confidenceText = formatConfidencePercent(stop.confidence);
                   const isFocused = focusedStopId === stop.id;
                   return (
                     <li key={stop.id}>
@@ -856,10 +829,6 @@ export function TripSheet({
                           {stop.address ? (
                             <p className="mt-0.5 truncate text-body text-muted">{stop.address}</p>
                           ) : null}
-                          <p className="mt-1 text-body text-muted">
-                            {formatSourceLabel(stop.source)}
-                            {confidenceText ? ` · Tin cậy ${confidenceText}` : null}
-                          </p>
                         </div>
                       </button>
                     </li>
@@ -890,7 +859,7 @@ export function TripSheet({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-body font-medium text-muted">
-                  Thêm điểm bằng tìm kiếm PostGIS hoặc chạm trên bản đồ (2 - 15 điểm)
+                  Thêm điểm bằng tìm kiếm hoặc chạm trên bản đồ (2 - 15 điểm)
                 </p>
                 {tripResponse?.status === 'planned' ? (
                   <button
@@ -946,13 +915,14 @@ export function TripSheet({
                                 {stop.label ?? 'Điểm dừng'}
                               </span>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap gap-1.5 text-body text-muted">
-                              {stop.is_start ? (
-                                <span className="text-brand">Xuất phát</span>
-                              ) : null}
-                              {stop.is_end ? <span className="text-danger">Kết thúc</span> : null}
-                              {stop.source ? <span>{formatSourceLabel(stop.source)}</span> : null}
-                            </div>
+                            {stop.is_start || stop.is_end ? (
+                              <div className="mt-0.5 flex flex-wrap gap-1.5 text-body text-muted">
+                                {stop.is_start ? (
+                                  <span className="text-brand">Xuất phát</span>
+                                ) : null}
+                                {stop.is_end ? <span className="text-danger">Kết thúc</span> : null}
+                              </div>
+                            ) : null}
                           </button>
 
                           <div className="flex shrink-0 items-center gap-1">

@@ -1,11 +1,6 @@
 import type { JSX } from 'react';
 import type { UnifiedSearchPanelState } from '../hooks/useUnifiedSearch';
-import {
-  formatConfidencePercent,
-  formatDistanceMeters,
-  formatPlaceCategoryLabel,
-  formatSourceLabel,
-} from '../lib/format';
+import { formatDistanceMeters, formatPlaceCategoryLabel } from '../lib/format';
 import type { PlaceCandidate } from '../types/trip';
 import { CloseIcon } from './Icons';
 
@@ -47,10 +42,10 @@ export function UnifiedSearchPanel({
         className="mb-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-body text-muted shadow-lg backdrop-blur"
       >
         {panel.purpose === 'directions_destination'
-          ? `Đang tìm điểm đích "${panel.query}" trong dữ liệu PostGIS...`
+          ? `Đang tìm điểm đích "${panel.query}"...`
           : panel.mode === 'nearby'
-            ? `Đang tìm địa điểm cho "${panel.query}" trong dữ liệu PostGIS...`
-            : `Đang tìm "${panel.query}" trong dữ liệu PostGIS...`}
+            ? `Đang tìm địa điểm cho "${panel.query}"...`
+            : `Đang tìm "${panel.query}"...`}
       </section>
     );
   }
@@ -274,8 +269,8 @@ export function UnifiedSearchPanel({
           <p className="truncate text-body font-semibold text-ink">{heading}</p>
           <p className="text-body text-muted">
             {isDirectionsDestination
-              ? 'Nguồn PostGIS · Chọn điểm đích trước khi lấy vị trí GPS'
-              : 'Nguồn PostGIS · Chạm để xem trên bản đồ'}
+              ? 'Chọn điểm đích để bắt đầu chỉ đường'
+              : 'Chạm để xem trên bản đồ'}
           </p>
         </div>
         <button
@@ -291,7 +286,6 @@ export function UnifiedSearchPanel({
       <ul className="space-y-1.5" aria-label="Gợi ý địa điểm">
         {panel.candidates.map((candidate, index) => {
           const categoryLabel = formatPlaceCategoryLabel(candidate.category);
-          const confidenceText = formatConfidencePercent(candidate.confidence);
           const candidateKey =
             candidate.id !== null
               ? `${candidate.id}-${candidate.lat}-${candidate.lng}`
@@ -313,18 +307,11 @@ export function UnifiedSearchPanel({
                     <div className="mt-0.5 text-body text-muted">{categoryLabel}</div>
                   ) : null}
                 </div>
-                <div className="flex shrink-0 flex-col items-end gap-0.5 text-body text-muted">
-                  <span className="rounded bg-surface-soft px-1.5 py-0.5 text-muted">
-                    {formatSourceLabel(candidate.source)}
+                {candidate.distance_meters !== null ? (
+                  <span className="shrink-0 text-body text-muted">
+                    {formatDistanceMeters(candidate.distance_meters)}
                   </span>
-                  <span>
-                    {candidate.distance_meters !== null
-                      ? formatDistanceMeters(candidate.distance_meters)
-                      : confidenceText
-                        ? `Tin cậy ${confidenceText}`
-                        : null}
-                  </span>
-                </div>
+                ) : null}
               </button>
             </li>
           );

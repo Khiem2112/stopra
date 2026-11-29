@@ -90,7 +90,7 @@ export function DayPlannerPage() {
       <MapCanvas embedded markers={markers} geometry={selected?.route.geometry ?? null} routingMode={selected?.route.routing_mode ?? null} gpsPosition={null} focusedStopId={null} mapPickTarget={null} onMapPick={() => undefined} onCancelMapPick={() => undefined} />
     </div>
     <div className="relative z-10 space-y-4 bg-canvas p-3 md:col-start-1 md:row-start-1 md:overflow-y-auto">
-      <header><a href="/" className="inline-flex min-h-11 items-center text-brand underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">Về bản đồ và GPS</a><h1 className="text-xl font-bold">Khám phá TP.HCM trong một ngày</h1><p className="mt-1 text-body text-muted">Ô tô · giờ TP.HCM · địa điểm có nội dung đã duyệt</p></header>
+      <header><a href="/" className="inline-flex min-h-11 items-center text-brand underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">Về bản đồ chính</a><h1 className="text-xl font-bold">Khám phá TP.HCM trong một ngày</h1><p className="mt-1 text-body text-muted">Di chuyển bằng ô tô · Giờ TP.HCM</p></header>
       <AccountPanel account={account} onAccount={handleAccount} />
       <form className="space-y-3 rounded-xl border border-line bg-surface p-3" onSubmit={(event) => { event.preventDefault(); void handlePlan(form); }}>
         <h2 className="font-semibold">Điều kiện chuyến đi</h2>
@@ -113,18 +113,18 @@ export function DayPlannerPage() {
         <div className="flex flex-wrap gap-1">{form.required_place_ids.map((id) => <button key={id} type="button" className={BUTTON} onClick={() => change({ required_place_ids: form.required_place_ids.filter((value) => value !== id) })}>Bỏ ghim {labels[id] ?? id}</button>)}</div>
         {form.excluded_place_ids.length ? <button type="button" className={BUTTON} onClick={() => change({ excluded_place_ids: [] })}>Cho phép lại {form.excluded_place_ids.length} điểm đã loại</button> : null}
         <button disabled={planner.pending || !form.start_place_id || form.required_place_ids.length > form.max_visits} className="min-h-12 w-full rounded-lg bg-brand px-3 font-semibold text-white hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">{planner.pending ? 'Đang tính các phương án...' : 'Lập lịch và so sánh'}</button>
-        {dirty ? <p role="status" className="text-body text-warning">Form đã thay đổi. Nhấn lập lịch để áp dụng; bản đồ vẫn là kết quả trước.</p> : null}
+        {dirty ? <p role="status" className="text-body text-warning">Thông tin đã thay đổi. Nhấn "Lập lịch và so sánh" để cập nhật kết quả.</p> : null}
       </form>
       {planner.error ? <p role="alert" className="rounded-lg border border-warning-border p-3 text-body text-warning">{planner.error} Dữ liệu nhập và kết quả trước vẫn được giữ.</p> : null}
       {planner.result ? <section className="space-y-3 rounded-xl border border-line bg-surface p-3" aria-label="Các phương án">
-        <h2 className="font-semibold">{saved ? `Bản lưu: ${saved.name}` : 'So sánh phương án'}</h2>
+        <h2 className="font-semibold">{saved ? `Kế hoạch đã lưu: ${saved.name}` : 'So sánh phương án'}</h2>
         {planner.result.messages.map((text) => <p key={text} className="text-body text-muted">{text}</p>)}
         <div className="space-y-2">{planner.result.alternatives.map((option) => <button key={option.id} type="button" aria-pressed={option.id === selected?.id} onClick={() => {
           saveGeneration.current += 1;
           if (selected?.id !== option.id) setSaved(null);
           planner.select(option.id);
         }} className={cn('w-full rounded-lg border p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring hover:bg-surface-hover disabled:opacity-50', option.id === selected?.id ? 'border-brand-border bg-brand-soft' : 'border-line')}>
-          <p className="font-semibold">{{ interests: 'Theo sở thích', saving: 'Ưu tiên giá có nguồn', less_travel: 'Ưu tiên ít di chuyển' }[option.strategy]}</p>
+          <p className="font-semibold">{{ interests: 'Theo sở thích', saving: 'Tiết kiệm chi phí', less_travel: 'Ưu tiên ít di chuyển' }[option.strategy]}</p>
           <p className="text-body">{option.visits.map((visit) => visit.place.name).join(' -> ')} · {formatDurationSeconds(option.elapsed_seconds)}</p>
           <CostSummary cost={option.cost} />
         </button>)}</div>
@@ -144,11 +144,11 @@ export function DayPlannerPage() {
             const current = ++saveGeneration.current;
             void saveDay(name, result, optionId).then((trip) => {
               if (current !== saveGeneration.current) return;
-              setSaved(trip); setRefresh((value) => value+1); setMessage('Đã lưu bản chụp vào tài khoản.');
+              setSaved(trip); setRefresh((value) => value+1); setMessage('Đã lưu kế hoạch vào tài khoản.');
             }).catch((failure: unknown) => {
               if (current === saveGeneration.current) setMessage(failure instanceof Error ? failure.message : 'Lưu thất bại.');
             }).finally(() => setSaving(false));
-          }}>{saving ? 'Đang lưu...' : 'Lưu bản chụp kế hoạch'}</button>
+          }}>{saving ? 'Đang lưu...' : 'Lưu kế hoạch'}</button>
           {!account ? <p className="text-body text-muted">Đăng nhập để lưu; kết quả hiện tại được giữ trong một giờ.</p> : null}
         </div> : null}
         {saved && account ? <>
@@ -160,7 +160,7 @@ export function DayPlannerPage() {
                 setSaved(null); setDirty(false);
               }
             });
-          }}>Lập lại bản lưu với ngày/giờ trên form</button>
+          }}>Lập lại lịch với ngày giờ mới</button>
           <SavedTripActions key={saved.id} trip={saved} onChange={(trip) => { setSaved(trip); setRefresh((value) => value+1); }} />
         </> : null}
       </section> : null}

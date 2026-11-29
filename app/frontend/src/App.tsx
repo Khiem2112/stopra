@@ -466,7 +466,7 @@ function StopraMapShell(): JSX.Element {
         status: 'error',
         placeId: targetPlace.id,
         errorMessage:
-          'Thiết bị trả về tọa độ GPS không hợp lệ. Vui lòng thử lại hoặc chọn điểm xuất phát trên bản đồ.',
+          'Không lấy được vị trí chính xác. Vui lòng thử lại hoặc chọn điểm xuất phát trên bản đồ.',
       });
       return;
     }

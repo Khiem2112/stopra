@@ -34,37 +34,35 @@ type ItineraryDetailsProps = {
 
 export function ItineraryDetails({ alternative, pinnedIds, onPin, onRemove }: ItineraryDetailsProps) {
   return <section className="space-y-3" aria-label="Chi tiết lịch trình">
-    {alternative.estimated_schedule ? <p role="status" className="rounded-lg border border-warning-border bg-warning-soft p-3 text-body text-warning">Đang dùng tuyến thẳng Haversine. Thời gian là ước lượng, không bảo đảm lịch đường bộ.</p> : null}
+    {alternative.estimated_schedule ? <p role="status" className="rounded-lg border border-warning-border bg-warning-soft p-3 text-body text-warning">Đang tính theo đường thẳng ước lượng; thời gian di chuyển có thể chênh lệch so với thực tế.</p> : null}
     <p className="text-body">Tổng {formatDurationSeconds(alternative.elapsed_seconds)} · Di chuyển {formatDurationSeconds(alternative.route.total_duration_seconds)} · Chờ {formatDurationSeconds(alternative.waiting_seconds)} · Ghé thăm {formatDurationSeconds(alternative.visit_seconds)} · {formatDistanceMeters(alternative.route.total_distance_meters)}</p>
     <CostSummary cost={alternative.cost} />
     <ul className="space-y-1 text-body text-muted">{alternative.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
     <ol className="space-y-2">{alternative.visits.map((visit) => <li key={visit.place.id} className="rounded-lg border border-line p-3 text-body">
       <p className="font-semibold">{localTime(visit.starts_at)}–{localTime(visit.ends_at)} · {visit.place.name}</p>
       <p className="text-muted">Đến {localTime(visit.arrival_at)} · Chờ {formatDurationSeconds(visit.waiting_seconds)}</p>
-      {visit.price ? <p>{formatVnd(visit.price.minimum)}–{formatVnd(visit.price.maximum)} / {visit.price.unit === 'person' ? 'người' : 'nhóm'} · <a href={visit.price.source_url} target="_blank" rel="noreferrer" className="underline">Nguồn giá</a> · Xác minh {visit.price.verified_on}</p> : <p className="text-warning">Chưa có giá còn hiệu lực; không tính thành miễn phí.</p>}
-      <p className="text-muted">Nguồn địa điểm: {visit.place.data_source}. {visit.place.provenance.map((p) => `${p.source}: ${p.source_id} (${p.licenses ?? 'xem nguồn'})`).join('; ')}</p>
-      <a href={visit.place.metadata.source_url} target="_blank" rel="noreferrer" className="text-brand underline">Nguồn nội dung, xác minh {visit.place.metadata.verified_on}</a>
+      {visit.price ? <p>{formatVnd(visit.price.minimum)}–{formatVnd(visit.price.maximum)} / {visit.price.unit === 'person' ? 'người' : 'nhóm'} · <a href={visit.price.source_url} target="_blank" rel="noreferrer" className="underline">Nguồn giá</a> · Cập nhật {visit.price.verified_on}</p> : <p className="text-warning">Chưa có thông tin giá tham khảo.</p>}
+      <a href={visit.place.metadata.source_url} target="_blank" rel="noreferrer" className="text-brand underline">Thông tin chi tiết (cập nhật {visit.place.metadata.verified_on})</a>
       {onPin || onRemove ? <div className="mt-2 flex gap-2">
         {onPin ? <button type="button" aria-pressed={pinnedIds.includes(visit.place.id)} onClick={() => onPin(visit.place.id)} className="min-h-11 rounded-lg border border-line px-3 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">{pinnedIds.includes(visit.place.id) ? 'Bỏ ghim' : 'Ghim điểm'}</button> : null}
         {onRemove ? <button type="button" onClick={() => onRemove(visit.place.id)} className="min-h-11 rounded-lg border border-line px-3 text-danger hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Bỏ điểm và tính lại</button> : null}
       </div> : null}
     </li>)}</ol>
     <MapsExportLinks points={alternative.route.ordered_stops} />
-    <p className="text-body text-muted">Dữ liệu OpenStreetMap contributors (ODbL) và nguồn Overture được ghi tại từng điểm. <a href="/licenses/CDLA-Permissive-2.0.txt" className="underline">CDLA Permissive 2.0</a>.</p>
+    <p className="text-body text-muted">Dữ liệu bản đồ từ OpenStreetMap (ODbL) và Overture (<a href="/licenses/CDLA-Permissive-2.0.txt" className="underline">CDLA 2.0</a>).</p>
   </section>;
 }
 
 export function PublicItinerary({ snapshot }: { snapshot: PublicSnapshot }) {
   return <section className="space-y-3">
     <p className="text-body text-muted">{snapshot.notice}</p>
-    {snapshot.estimated_schedule ? <p className="text-body text-warning">Lịch gốc dùng Haversine dự phòng, thời gian chỉ là ước lượng.</p> : null}
+    {snapshot.estimated_schedule ? <p className="text-body text-warning">Lịch gốc dùng thời gian di chuyển ước lượng theo đường thẳng.</p> : null}
     <CostSummary cost={snapshot.cost} />
     <ol className="space-y-2">{snapshot.visits.map((visit) => <li key={visit.place.id} className="rounded-lg border border-line p-3 text-body">
       <p className="font-semibold">{localTime(visit.starts_at)}–{localTime(visit.ends_at)} · {visit.place.name}</p>
-      {visit.price ? <p>{formatVnd(visit.price.minimum)}–{formatVnd(visit.price.maximum)} / {visit.price.unit === 'person' ? 'người' : 'nhóm'} · <a className="underline" href={visit.price.source_url} target="_blank" rel="noreferrer">Nguồn giá</a> · {visit.price.verified_on}</p> : <p>Chưa có giá còn hiệu lực.</p>}
-      <p className="text-muted">{visit.place.provenance.map((p) => `${p.source}: ${p.source_id}; ${p.licenses ?? ''}`).join(' · ')}</p>
+      {visit.price ? <p>{formatVnd(visit.price.minimum)}–{formatVnd(visit.price.maximum)} / {visit.price.unit === 'person' ? 'người' : 'nhóm'} · <a className="underline" href={visit.price.source_url} target="_blank" rel="noreferrer">Nguồn giá</a> · {visit.price.verified_on}</p> : <p>Chưa có thông tin giá tham khảo.</p>}
     </li>)}</ol>
     <MapsExportLinks points={snapshot.visits.map((visit) => visit.place)} />
-    <p className="text-body text-muted">OpenStreetMap contributors, ODbL. <a href="/licenses/CDLA-Permissive-2.0.txt" className="underline">CDLA Permissive 2.0</a>.</p>
+    <p className="text-body text-muted">Dữ liệu bản đồ từ OpenStreetMap (ODbL) và Overture (<a href="/licenses/CDLA-Permissive-2.0.txt" className="underline">CDLA 2.0</a>).</p>
   </section>;
 }

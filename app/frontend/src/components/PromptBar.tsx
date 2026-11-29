@@ -87,7 +87,7 @@ export function PromptBar({
   const isSpeechActive = isRecording || isRequestingMic;
 
   const speechAriaLabel = {
-    idle: useBrowserFallback ? 'Dùng nhận dạng trình duyệt' : 'Giọng nói',
+    idle: useBrowserFallback ? 'Thử lại giọng nói' : 'Giọng nói',
     requesting: 'Hủy mở micro',
     recording: 'Dừng nghe',
     transcribing: 'Nói lại',
@@ -265,7 +265,7 @@ export function PromptBar({
               <span className="text-body font-medium text-muted">Tùy chọn</span>
               {osrmDown ? (
                 <span className="rounded-md border border-warning-border bg-warning-soft px-2 py-0.5 text-body font-medium text-warning">
-                  OSRM tạm gián đoạn
+                  Chỉ đường tạm gián đoạn
                 </span>
               ) : null}
             </div>

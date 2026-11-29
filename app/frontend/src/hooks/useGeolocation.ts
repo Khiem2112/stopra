@@ -45,13 +45,13 @@ function checkSupportError(): {
   if (!window.isSecureContext) {
     return {
       reason: 'insecure_context',
-      message: 'GPS cần HTTPS hoặc localhost an toàn.',
+      message: 'Tính năng định vị yêu cầu kết nối bảo mật (HTTPS).',
     };
   }
   if (!navigator.geolocation) {
     return {
       reason: 'unsupported',
-      message: 'Thiết bị hoặc trình duyệt không hỗ trợ GPS.',
+      message: 'Thiết bị hoặc trình duyệt không hỗ trợ định vị.',
     };
   }
   return null;
@@ -66,7 +66,7 @@ function mapGeolocationErrorDetail(error: GeolocationPositionError): {
       return {
         reason: 'permission_denied',
         message:
-          'Trình duyệt chưa cấp quyền GPS hoặc chính sách trang đã chặn vị trí. Hãy kiểm tra quyền rồi thử lại.',
+          'Chưa có quyền truy cập vị trí. Hãy bật quyền vị trí trong trình duyệt rồi thử lại.',
       };
     case 2:
       return {
@@ -191,7 +191,7 @@ export function useGeolocation(): UseGeolocationResult {
       watchRef.current = navigator.geolocation.watchPosition((value) => {
         if (!active()) return;
         const fix = readFix(value);
-        if (!fix) { setTrackingError('Trình duyệt trả vị trí không hợp lệ. Hãy thử lại.'); return; }
+        if (!fix) { setTrackingError('Không xác định được vị trí chính xác. Vui lòng thử lại.'); return; }
         setTrackedPosition((previous) => !previous || fix.timestamp >= previous.timestamp ? fix : previous);
         setNow(Date.now());
         setTrackingStatus('tracking');
@@ -239,7 +239,7 @@ export function useGeolocation(): UseGeolocationResult {
           if (!active()) return;
           const fix = readFix(value);
           if (!fix) {
-            setStatus('error'); setError('Trình duyệt trả vị trí không hợp lệ. Hãy thử lại.');
+            setStatus('error'); setError('Không xác định được vị trí chính xác. Vui lòng thử lại.');
             finish(null); return;
           }
           const next: CoordinateInput = { lat: fix.lat, lng: fix.lng, label: fix.label };
@@ -288,7 +288,7 @@ export function useGeolocation(): UseGeolocationResult {
               finish({
                 status: 'error',
                 reason: 'invalid_coordinates',
-                message: 'Thiết bị trả về tọa độ GPS không hợp lệ. Vui lòng thử lại hoặc chọn điểm xuất phát trên bản đồ.',
+                message: 'Không lấy được vị trí chính xác. Vui lòng thử lại hoặc chọn điểm xuất phát trên bản đồ.',
               });
               return;
             }

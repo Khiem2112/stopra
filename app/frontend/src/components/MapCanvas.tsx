@@ -262,7 +262,7 @@ export function MapCanvas({
       if (!styleReadyRef.current && !fallbackAppliedRef.current) {
         fallbackAppliedRef.current = true;
         setTileNotice(
-          'Không tải được nền bản đồ vector. Vẫn hiển thị được ghim và tuyến đường tọa độ.',
+          'Không tải được nền bản đồ. Các điểm dừng và tuyến đường vẫn được hiển thị.',
         );
         map.setStyle(OFFLINE_FALLBACK_STYLE);
       }

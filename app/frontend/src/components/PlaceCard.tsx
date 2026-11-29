@@ -1,6 +1,6 @@
 import type { JSX, ReactNode } from 'react';
 import { cn } from '../lib/cn';
-import { formatCoordinates, formatSourceLabel } from '../lib/format';
+import { formatCoordinates } from '../lib/format';
 import type { SelectedPlace } from '../types/trip';
 import { CloseIcon } from './Icons';
 
@@ -19,8 +19,8 @@ export function PlaceCard({
   actions,
   className,
 }: PlaceCardProps): JSX.Element {
-  const coordinatesText = formatCoordinates(place.lat, place.lng);
-  const sourceLabel = place.source ? formatSourceLabel(place.source) : null;
+  const showCoordinates = !place.isRecognized && !place.address;
+  const coordinatesText = showCoordinates ? formatCoordinates(place.lat, place.lng) : '';
 
   return (
     <section
@@ -51,11 +51,6 @@ export function PlaceCard({
             {place.category ? (
               <span className="rounded-md border border-line bg-surface-muted px-2 py-0.5 text-body font-medium text-muted">
                 {place.category}
-              </span>
-            ) : null}
-            {sourceLabel ? (
-              <span className="rounded-md border border-line bg-surface-soft px-2 py-0.5 text-body text-muted">
-                {sourceLabel}
               </span>
             ) : null}
           </div>

@@ -45,7 +45,7 @@ export function AccountPanel({ account, onAccount }: AccountPanelProps) {
         <button type="submit" disabled={pending} className="min-h-11 rounded-lg bg-brand px-3 text-body text-white hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Đăng nhập</button>
         <button type="button" disabled={pending || password.length < 10 || !email.includes('@')} onClick={() => void handleAuth('register')} className="min-h-11 rounded-lg border border-line px-3 text-body hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Đăng ký</button>
       </div>
-      <p className="text-body text-muted">Bản đầu chưa hỗ trợ khôi phục mật khẩu qua email. Lịch sử là kế hoạch đã lưu, không phải ghi nhận đã di chuyển.</p>
+      <p className="text-body text-muted">Hiện chưa hỗ trợ khôi phục mật khẩu qua email. Lịch sử lưu các kế hoạch bạn đã tạo.</p>
     </form>}
     {message ? <p role="alert" className="text-body text-warning">{message}</p> : null}
   </section>;

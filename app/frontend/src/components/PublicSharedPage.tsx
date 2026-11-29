@@ -33,7 +33,7 @@ export function PublicSharedPage({ token }: { token: string }) {
       {error ? <div role="alert" className="space-y-2 text-body text-warning"><p>{error} Link có thể sai, đã hết hạn hoặc bị thu hồi.</p><button type="button" onClick={() => setRetry((value) => value+1)} className="min-h-11 rounded-lg border border-line px-3 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:opacity-50">Thử lại</button></div> : snapshot ? <>
         <p className="text-body text-muted">Hết hạn {new Date(expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
         <PublicItinerary snapshot={snapshot} />
-      </> : <p role="status" className="text-body text-muted">Đang mở bản chụp được chia sẻ...</p>}
+      </> : <p role="status" className="text-body text-muted">Đang mở lịch trình được chia sẻ...</p>}
     </section>
   </main>;
 }

@@ -117,13 +117,13 @@ export function formatPlaceCategoryLabel(category: string | null): string | null
 export function formatSourceLabel(source: string | null): string {
   switch (source) {
     case 'gps':
-      return 'GPS';
+      return 'Vị trí hiện tại';
     case 'map_pin':
       return 'Ghim bản đồ';
     case 'map_feature':
       return 'Bản đồ';
     case 'postgis_direct':
-      return 'PostGIS';
+      return 'Địa điểm';
     case 'postgis_street_fallback':
       return 'Tuyến đường';
     case 'postgis_category_nearby':
@@ -131,7 +131,7 @@ export function formatSourceLabel(source: string | null): string {
     case 'user_candidate':
       return 'Đã chọn';
     default:
-      return 'Tọa độ đã xác minh';
+      return 'Địa điểm';
   }
 }
 
@@ -160,9 +160,16 @@ export function getFriendlyErrorGuidance(code: string | null, fallbackMessage: s
     case 'LLM_UNAVAILABLE':
     case 'LLM_CONFIG_ERROR':
       return {
-        headline: 'Bộ phân tích ngôn ngữ tạm thời không khả dụng.',
+        headline: 'Tính năng hiểu yêu cầu tự nhiên tạm thời gián đoạn.',
         actionHint:
-          'Bạn vẫn giữ nguyên câu lệnh và có thể thử lại hoặc tìm và thêm điểm dừng thủ công qua PostGIS.',
+          'Nội dung bạn nhập vẫn được giữ nguyên. Bạn có thể thử lại hoặc tìm và thêm điểm dừng thủ công.',
+        suggestManualSearch: true,
+      };
+    case 'LLM_INVALID_SCHEMA':
+      return {
+        headline: 'Chưa nhận diện được rõ các điểm dừng trong yêu cầu.',
+        actionHint:
+          'Hãy viết rõ tên điểm xuất phát và điểm đến hơn, hoặc tìm và thêm điểm dừng thủ công.',
         suggestManualSearch: true,
       };
     case 'RATE_LIMIT_EXCEEDED':

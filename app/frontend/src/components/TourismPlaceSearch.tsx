@@ -21,7 +21,7 @@ export function TourismPlaceSearch({ label, onSelect }: TourismPlaceSearchProps)
       const result = await findTourismPlaces(query.trim(), abort.signal);
       if (generation.current !== current) return;
       setPlaces(result);
-      if (!result.length) setMessage('Chưa có địa điểm đã duyệt khớp tìm kiếm. Thử tên khác hoặc dùng lập tuyến thông thường.');
+      if (!result.length) setMessage('Chưa tìm thấy địa điểm phù hợp. Hãy thử nhập tên khác.');
     } catch (failure: unknown) {
       if (generation.current === current) setMessage(failure instanceof Error ? failure.message : 'Tìm kiếm thất bại. Hãy thử lại.');
     } finally { if (generation.current === current) setPending(false); }
@@ -30,7 +30,7 @@ export function TourismPlaceSearch({ label, onSelect }: TourismPlaceSearchProps)
     <label className="block text-body font-semibold">{label}
       <input value={query} onChange={(event) => { generation.current += 1; controller.current?.abort(); setPending(false); setPlaces([]); setMessage(null); setQuery(event.target.value); }}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void handleSearch(); } }}
-        maxLength={120} placeholder="Tên địa điểm đã duyệt tại TP.HCM"
+        maxLength={120} placeholder="Nhập tên địa điểm tại TP.HCM"
         className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-3 font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring" />
     </label>
     <button type="button" onClick={() => void handleSearch()} disabled={pending}
