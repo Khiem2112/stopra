@@ -250,6 +250,14 @@ export type SamplePromptItem = {
   prompt: string;
 };
 
+export type RouteHistoryItem = {
+  id: string;
+  title: string;
+  prompt: string | null;
+  savedAt: string;
+  trip: TripPlanResponse;
+};
+
 export type MapPickTarget =
   | { kind: 'manual' }
   | { kind: 'start' }

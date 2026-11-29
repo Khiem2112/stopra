@@ -84,6 +84,10 @@ type AddStopSubmission =
       loadingLabel: string;
     };
 
+export type UsePlanTripOptions = {
+  onRoutePlanned?: (trip: TripPlanResponse, prompt: string | null) => void;
+};
+
 export type UsePlanTripResult = {
   promptText: string;
   setPromptText: (value: string) => void;
@@ -106,6 +110,7 @@ export type UsePlanTripResult = {
   submitPrompt: (overridePrompt?: string, currentLocation?: CoordinateInput | null) => Promise<void>;
   cancelPlanRequest: () => void;
   submitDraftStops: (stopsOverride?: ExplicitStopInput[]) => Promise<void>;
+  restorePlannedTrip: (trip: TripPlanResponse, prompt?: string | null) => void;
   addDraftStopFromCandidate: (candidate: PlaceCandidate, asStart?: boolean) => void;
   addDraftStopFromSelectedPlace: (place: SelectedPlace) => boolean;
   addDraftStopFromGps: (coords: CoordinateInput, asStart?: boolean) => void;
@@ -184,7 +189,7 @@ function toExplicitFromPlanned(response: TripPlanResponse): ExplicitStopInput[] 
   }));
 }
 
-export function usePlanTrip(): UsePlanTripResult {
+export function usePlanTrip(options: UsePlanTripOptions = {}): UsePlanTripResult {
   const [promptText, setPromptText] = useState('');
   const [uiStatus, setUiStatus] = useState<TripUiStatus>('idle');
   const [loadingStage, setLoadingStage] = useState<LoadingStage>('none');
@@ -199,6 +204,9 @@ export function usePlanTrip(): UsePlanTripResult {
   const [mapPickTarget, setMapPickTarget] = useState<MapPickTarget | null>(null);
   const [focusedStopId, setFocusedStopId] = useState<string | null>(null);
   const [isManualPanelOpen, setIsManualPanelOpen] = useState(false);
+
+  const onRoutePlannedRef = useRef(options.onRoutePlanned);
+  onRoutePlannedRef.current = options.onRoutePlanned;
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const addStopAbortControllerRef = useRef<AbortController | null>(null);
@@ -336,6 +344,10 @@ export function usePlanTrip(): UsePlanTripResult {
           setResolvedStopSelections({});
           setDraftStops(toExplicitFromPlanned(response));
           setFocusedStopId(response.stops[0]?.id ?? null);
+          onRoutePlannedRef.current?.(
+            response,
+            submission.kind === 'prompt' ? submission.prompt : null,
+          );
         } else {
           setUiStatus('needs_disambiguation');
           setResolvedStopSelections({});
@@ -731,6 +743,7 @@ export function usePlanTrip(): UsePlanTripResult {
           setDraftStops(toExplicitFromPlanned(updatedTrip));
           setFocusedStopId(response.added_stop_id ?? updatedTrip.stops[0]?.id ?? null);
           setAddStopState({ kind: 'idle' });
+          onRoutePlannedRef.current?.(updatedTrip, null);
           return true;
         }
 
@@ -978,6 +991,39 @@ export function usePlanTrip(): UsePlanTripResult {
     setUiStatus((status) => (status === 'error' ? tripResponse?.status ?? 'idle' : status));
   }, [tripResponse]);
 
+  const restorePlannedTrip = useCallback(
+    (trip: TripPlanResponse, prompt?: string | null): void => {
+      if (trip.status !== 'planned' || trip.stops.length < 2) {
+        return;
+      }
+      abortControllerRef.current?.abort();
+      invalidateActiveRouteAddStop();
+      clearStageTimers();
+      setLoadingStage('none');
+      activeRouteVersionRef.current += 1;
+      const explicitStops = toExplicitFromPlanned(trip);
+      lastSubmissionRef.current = {
+        kind: 'stops',
+        stops: explicitStops,
+        pinEnd: explicitStops.some((stop) => Boolean(stop.is_end)),
+        returnToStart: false,
+      };
+      tripResponseRef.current = trip;
+      setTripResponse(trip);
+      setUiStatus('planned');
+      setIsManualPanelOpen(false);
+      setResolvedStopSelections({});
+      setDraftStops(explicitStops);
+      setErrorState(null);
+      setMapPickTarget(null);
+      setFocusedStopId(trip.stops[0]?.id ?? null);
+      if (prompt !== undefined) {
+        setPromptText(prompt ?? '');
+      }
+    },
+    [clearStageTimers, invalidateActiveRouteAddStop],
+  );
+
   const clearTrip = useCallback((): void => {
     abortControllerRef.current?.abort();
     invalidateActiveRouteAddStop();
@@ -1091,6 +1137,7 @@ export function usePlanTrip(): UsePlanTripResult {
     submitPrompt,
     cancelPlanRequest,
     submitDraftStops,
+    restorePlannedTrip,
     addDraftStopFromCandidate,
     addDraftStopFromSelectedPlace,
     addDraftStopFromGps,

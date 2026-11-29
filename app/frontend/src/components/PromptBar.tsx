@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { cn } from '../lib/cn';
-import { SAMPLE_PROMPTS } from '../lib/format';
+import { formatDistanceMeters, formatDurationSeconds, SAMPLE_PROMPTS } from '../lib/format';
 import type { LoadingStage, TripUiStatus } from '../hooks/usePlanTrip';
 import type { SpeechStatus } from '../hooks/useSpeechPrompt';
 import type { UnifiedSearchPanelState } from '../hooks/useUnifiedSearch';
-import type { HealthStatus, PlaceCandidate } from '../types/trip';
+import type { HealthStatus, PlaceCandidate, RouteHistoryItem } from '../types/trip';
 import { CloseIcon, MenuIcon, MicIcon, SendIcon, StopIcon } from './Icons';
 import { UnifiedSearchPanel } from './UnifiedSearchPanel';
 
@@ -22,6 +22,10 @@ type PromptBarProps = {
   useBrowserFallback: boolean;
   onToggleSpeech: () => void;
   healthStatus: HealthStatus | null;
+  routeHistory?: RouteHistoryItem[];
+  onSelectRouteHistory?: (item: RouteHistoryItem) => void;
+  onRemoveRouteHistory?: (id: string) => void;
+  onClearRouteHistory?: () => void;
   searchPanel?: UnifiedSearchPanelState;
   isPlaceSearching?: boolean;
   isAddingStop?: boolean;
@@ -37,6 +41,20 @@ type PromptBarProps = {
 
 const FOCUSABLE_MENU_SELECTOR = 'button:not(:disabled), a[href]';
 
+function formatHistoryTimestamp(isoTimestamp: string): string {
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return '';
+  }
+  return parsed.toLocaleString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+  });
+}
+
 export function PromptBar({
   promptText,
   onPromptChange,
@@ -50,6 +68,10 @@ export function PromptBar({
   useBrowserFallback,
   onToggleSpeech,
   healthStatus,
+  routeHistory = [],
+  onSelectRouteHistory,
+  onRemoveRouteHistory,
+  onClearRouteHistory,
   searchPanel,
   isPlaceSearching = false,
   isAddingStop = false,
@@ -198,6 +220,14 @@ export function PromptBar({
     [onSubmitPrompt],
   );
 
+  const handleSelectHistoryItem = useCallback(
+    (item: RouteHistoryItem): void => {
+      setIsMenuOpen(false);
+      onSelectRouteHistory?.(item);
+    },
+    [onSelectRouteHistory],
+  );
+
   const osrmDown = healthStatus?.components?.osrm === 'down';
   const showVoiceFeedback = Boolean(speechStatusText || speechError);
   const showGpsErrorInline = Boolean(gpsError && !isMenuOpen);
@@ -276,6 +306,64 @@ export function PromptBar({
                   </button>
                 ))}
               </div>
+            </section>
+
+            <section aria-label="Lịch sử tuyến đường đã đi" className="border-t border-line pt-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <h2 className="text-body font-semibold text-muted">Lịch sử tuyến đường đã đi</h2>
+                {routeHistory.length > 0 && onClearRouteHistory ? (
+                  <button
+                    type="button"
+                    onClick={onClearRouteHistory}
+                    className="min-h-11 rounded-lg px-2 text-body font-medium text-muted transition hover:bg-surface-hover hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
+                  >
+                    Xóa lịch sử
+                  </button>
+                ) : null}
+              </div>
+
+              {routeHistory.length === 0 ? (
+                <p className="rounded-xl border border-line bg-surface-muted px-3 py-2.5 text-body text-muted">
+                  Chưa có tuyến đường nào. Các lộ trình bạn đã tìm sẽ được lưu tại đây.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-1.5" aria-label="Danh sách lịch sử tuyến đường đã đi">
+                  {routeHistory.map((item) => {
+                    const timestamp = formatHistoryTimestamp(item.savedAt);
+                    const isFallback = item.trip.routing_mode === 'fallback_haversine';
+                    return (
+                      <li key={item.id} className="flex items-stretch gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectHistoryItem(item)}
+                          disabled={isPromptBusy}
+                          className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface-muted px-3 py-2 text-left text-body transition hover:border-brand-border hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <div className="truncate font-medium text-ink">{item.title}</div>
+                          <div className="mt-0.5 truncate text-body text-muted">
+                            {item.trip.stops.length} điểm dừng ·{' '}
+                            {formatDistanceMeters(item.trip.total_distance_meters)} ·{' '}
+                            {formatDurationSeconds(item.trip.total_duration_seconds)}
+                            {timestamp ? ` · ${timestamp}` : ''}
+                            {isFallback ? ' · Ước tính' : ''}
+                          </div>
+                        </button>
+
+                        {onRemoveRouteHistory ? (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveRouteHistory(item.id)}
+                            aria-label={`Xóa tuyến đường ${item.title}`}
+                            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-muted text-muted transition hover:border-danger-border hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                          >
+                            <CloseIcon />
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
           </div>
         </div>

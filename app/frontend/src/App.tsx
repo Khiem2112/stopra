@@ -6,6 +6,7 @@ import { PromptBar } from './components/PromptBar';
 import { TripSheet } from './components/TripSheet';
 import { useGeolocation } from './hooks/useGeolocation';
 import { MAX_TRIP_STOPS, usePlanTrip } from './hooks/usePlanTrip';
+import { useRouteHistory } from './hooks/useRouteHistory';
 import { useSpeechPrompt } from './hooks/useSpeechPrompt';
 import { useUnifiedSearch } from './hooks/useUnifiedSearch';
 import type { PlaceSelectionOptions } from './hooks/useUnifiedSearch';
@@ -20,6 +21,7 @@ import {
 import type {
   MapPickTarget,
   PlaceCandidate,
+  RouteHistoryItem,
   SelectedPlace,
   TripPlanResponse,
   UnresolvedStopInfo,
@@ -57,6 +59,12 @@ const IDLE_DIRECTIONS_STATE: DirectionsFromHereState = {
 
 function StopraMapShell(): JSX.Element {
   const gps = useGeolocation();
+  const {
+    items: routeHistory,
+    recordRoute: recordRouteHistory,
+    removeRoute: removeRouteHistory,
+    clearHistory: clearRouteHistory,
+  } = useRouteHistory();
   const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
   const [emphasizedDirectionsPlaceId, setEmphasizedDirectionsPlaceId] = useState<string | null>(
     null,
@@ -128,6 +136,7 @@ function StopraMapShell(): JSX.Element {
     submitPrompt,
     cancelPlanRequest,
     submitDraftStops,
+    restorePlannedTrip,
     addDraftStopFromCandidate,
     addDraftStopFromSelectedPlace,
     addDraftStopFromMap,
@@ -145,7 +154,7 @@ function StopraMapShell(): JSX.Element {
     retryLastRequest,
     dismissError,
     clearTrip,
-  } = usePlanTrip();
+  } = usePlanTrip({ onRoutePlanned: recordRouteHistory });
 
   const handleSelectUnifiedPlace = useCallback(
     (place: SelectedPlace, options?: PlaceSelectionOptions): void => {
@@ -294,6 +303,27 @@ function StopraMapShell(): JSX.Element {
     setIsManualPanelOpen(false);
     setIsMapInspectHintVisible(true);
   }, [dismissUnifiedSearchPanel, resetDirectionsFlow, setIsManualPanelOpen, setMapPickTarget]);
+
+  const handleSelectRouteHistory = useCallback(
+    (item: RouteHistoryItem): void => {
+      cancelListening();
+      dismissUnifiedSearchPanel();
+      resetDirectionsFlow(true);
+      setPlaceCardAddNotice(null);
+      setMapPickTarget(null);
+      setIsMapInspectHintVisible(false);
+      setSelectedPlace(null);
+      setIsTripDetailOpen(false);
+      restorePlannedTrip(item.trip, item.prompt);
+    },
+    [
+      cancelListening,
+      dismissUnifiedSearchPanel,
+      resetDirectionsFlow,
+      restorePlannedTrip,
+      setMapPickTarget,
+    ],
+  );
 
   const handleOpenManualPanel = useCallback((): void => {
     dismissUnifiedSearchPanel();
@@ -839,6 +869,10 @@ function StopraMapShell(): JSX.Element {
           useBrowserFallback={useBrowserFallback}
           onToggleSpeech={handleToggleSpeech}
           healthStatus={healthStatus}
+          routeHistory={routeHistory}
+          onSelectRouteHistory={handleSelectRouteHistory}
+          onRemoveRouteHistory={removeRouteHistory}
+          onClearRouteHistory={clearRouteHistory}
           searchPanel={searchPanel}
           isPlaceSearching={isPlaceSearching}
           isAddingStop={isAddingStop}
