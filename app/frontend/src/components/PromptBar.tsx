@@ -2,12 +2,10 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { cn } from '../lib/cn';
 import { SAMPLE_PROMPTS } from '../lib/format';
-import type { UseGeolocationResult } from '../hooks/useGeolocation';
 import type { LoadingStage, TripUiStatus } from '../hooks/usePlanTrip';
 import type { SpeechStatus } from '../hooks/useSpeechPrompt';
 import type { UnifiedSearchPanelState } from '../hooks/useUnifiedSearch';
 import type { HealthStatus, PlaceCandidate } from '../types/trip';
-import { GpsTrackingControls } from './GpsTrackingControls';
 import { CloseIcon, MenuIcon, MicIcon, SendIcon, StopIcon } from './Icons';
 import { UnifiedSearchPanel } from './UnifiedSearchPanel';
 
@@ -17,16 +15,12 @@ type PromptBarProps = {
   onSubmitPrompt: (overridePrompt?: string) => void;
   uiStatus: TripUiStatus;
   loadingStage: LoadingStage;
-  gps: UseGeolocationResult;
-  onToggleGps: () => void;
-  onRecenterGps: () => void;
+  gpsError?: string | null;
   isSpeechSupported: boolean;
   speechStatus: SpeechStatus;
   speechError: string | null;
   useBrowserFallback: boolean;
   onToggleSpeech: () => void;
-  isManualPanelOpen: boolean;
-  onToggleManualPanel: () => void;
   healthStatus: HealthStatus | null;
   searchPanel?: UnifiedSearchPanelState;
   isPlaceSearching?: boolean;
@@ -49,16 +43,12 @@ export function PromptBar({
   onSubmitPrompt,
   uiStatus,
   loadingStage,
-  gps,
-  onToggleGps,
-  onRecenterGps,
+  gpsError = null,
   isSpeechSupported,
   speechStatus,
   speechError,
   useBrowserFallback,
   onToggleSpeech,
-  isManualPanelOpen,
-  onToggleManualPanel,
   healthStatus,
   searchPanel,
   isPlaceSearching = false,
@@ -200,16 +190,6 @@ export function PromptBar({
     [onDismissSearchPanel, searchPanel],
   );
 
-  const handleOpenManualFromMenu = useCallback((): void => {
-    setIsMenuOpen(false);
-    onToggleManualPanel();
-  }, [onToggleManualPanel]);
-
-  const handleRecenterFromMenu = useCallback((): void => {
-    onRecenterGps();
-    setIsMenuOpen(false);
-  }, [onRecenterGps]);
-
   const handleSelectSamplePrompt = useCallback(
     (samplePrompt: string): void => {
       setIsMenuOpen(false);
@@ -220,7 +200,7 @@ export function PromptBar({
 
   const osrmDown = healthStatus?.components?.osrm === 'down';
   const showVoiceFeedback = Boolean(speechStatusText || speechError);
-  const showGpsErrorInline = Boolean(gps.error && !isMenuOpen);
+  const showGpsErrorInline = Boolean(gpsError && !isMenuOpen);
   const showLoadingHint = uiStatus === 'loading' && loadingStage !== 'silent';
   const showSearchPanel =
     !isMenuOpen && searchPanel !== undefined && searchPanel.kind !== 'idle';
@@ -281,38 +261,8 @@ export function PromptBar({
           </div>
 
           <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={handleOpenManualFromMenu}
-                aria-pressed={isManualPanelOpen}
-                className={cn(
-                  'min-h-11 w-full rounded-xl border px-3 text-left text-body font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
-                  isManualPanelOpen
-                    ? 'border-brand-border bg-brand-soft text-brand hover:bg-surface-hover'
-                    : 'border-line bg-surface-muted text-ink hover:bg-surface-hover',
-                )}
-              >
-                {isManualPanelOpen ? 'Đóng tìm điểm thủ công' : 'Tìm điểm thủ công'}
-              </button>
-
-              <a
-                href="/day"
-                className="flex min-h-11 w-full items-center rounded-xl border border-line bg-surface-muted px-3 text-body font-semibold text-brand transition hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-              >
-                Du lịch một ngày và lịch sử
-              </a>
-            </div>
-
-            <GpsTrackingControls
-              gps={gps}
-              onRecenter={handleRecenterFromMenu}
-              onToggleOneShotGps={onToggleGps}
-              compact
-            />
-
-            <section aria-label="Gợi ý chuyến đi" className="border-t border-line pt-2.5">
-              <h2 className="mb-1.5 text-body font-semibold text-muted">Gợi ý chuyến đi</h2>
+            <section aria-label="Gợi ý">
+              <h2 className="mb-1.5 text-body font-semibold text-muted">Gợi ý</h2>
               <div className="flex flex-col gap-1.5">
                 {SAMPLE_PROMPTS.map((sample) => (
                   <button
@@ -343,7 +293,7 @@ export function PromptBar({
               </p>
             ) : null}
             {speechError ? <p className="text-body text-warning">{speechError}</p> : null}
-            {showGpsErrorInline ? <p className="text-body text-warning">{gps.error}</p> : null}
+            {showGpsErrorInline ? <p className="text-body text-warning">{gpsError}</p> : null}
             {showLoadingHint ? (
               <p className="text-body text-muted">
                 {loadingStage === 'parsing'

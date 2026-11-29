@@ -18,7 +18,6 @@ import {
   hasValidCoordinates,
 } from './lib/mapPlace';
 import type {
-  CoordinateInput,
   MapPickTarget,
   PlaceCandidate,
   SelectedPlace,
@@ -58,7 +57,6 @@ const IDLE_DIRECTIONS_STATE: DirectionsFromHereState = {
 
 function StopraMapShell(): JSX.Element {
   const gps = useGeolocation();
-  const [gpsRecenterRequest, setGpsRecenterRequest] = useState<CoordinateInput & { nonce: number }>();
   const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
   const [emphasizedDirectionsPlaceId, setEmphasizedDirectionsPlaceId] = useState<string | null>(
     null,
@@ -73,7 +71,6 @@ function StopraMapShell(): JSX.Element {
   const {
     position: gpsPosition,
     requestLocation,
-    clearLocation,
     requestCurrentPosition,
     cancelCurrentPosition,
   } = gps;
@@ -133,7 +130,6 @@ function StopraMapShell(): JSX.Element {
     submitDraftStops,
     addDraftStopFromCandidate,
     addDraftStopFromSelectedPlace,
-    addDraftStopFromGps,
     addDraftStopFromMap,
     removeDraftStop,
     setDraftStopRole,
@@ -224,21 +220,6 @@ function StopraMapShell(): JSX.Element {
     }
   }, [tripResponse]);
 
-  const handleToggleGps = useCallback((): void => {
-    if (gpsPosition) {
-      clearLocation();
-      return;
-    }
-    void requestLocation();
-  }, [clearLocation, gpsPosition, requestLocation]);
-
-  const handleRecenterGps = useCallback((): void => {
-    const fix = gps.trackedPosition ?? gpsPosition;
-    if (fix) {
-      setGpsRecenterRequest({ lat: fix.lat, lng: fix.lng, nonce: Date.now() });
-    }
-  }, [gps.trackedPosition, gpsPosition]);
-
   const handleUnifiedSubmit = useCallback(
     (rawText: string, source: 'text' | 'voice'): void => {
       if (source === 'text') {
@@ -314,25 +295,6 @@ function StopraMapShell(): JSX.Element {
     setIsMapInspectHintVisible(true);
   }, [dismissUnifiedSearchPanel, resetDirectionsFlow, setIsManualPanelOpen, setMapPickTarget]);
 
-  const handleToggleManualPanel = useCallback((): void => {
-    const nextOpen = !isManualPanelOpen;
-    setIsManualPanelOpen(nextOpen);
-    if (nextOpen) {
-      dismissUnifiedSearchPanel();
-      resetDirectionsFlow(true);
-      setMapPickTarget(null);
-      setIsMapInspectHintVisible(false);
-      setSelectedPlace(null);
-      setIsTripDetailOpen(false);
-    }
-  }, [
-    dismissUnifiedSearchPanel,
-    isManualPanelOpen,
-    resetDirectionsFlow,
-    setIsManualPanelOpen,
-    setMapPickTarget,
-  ]);
-
   const handleOpenManualPanel = useCallback((): void => {
     dismissUnifiedSearchPanel();
     resetDirectionsFlow(true);
@@ -351,20 +313,6 @@ function StopraMapShell(): JSX.Element {
     },
     [resetDirectionsFlow, setMapPickTarget],
   );
-
-  const handleAddGpsStartStop = useCallback((): void => {
-    if (gpsPosition) {
-      addDraftStopFromGps(gpsPosition, true);
-      setIsManualPanelOpen(true);
-      return;
-    }
-    void requestLocation().then((coords) => {
-      if (coords) {
-        addDraftStopFromGps(coords, true);
-        setIsManualPanelOpen(true);
-      }
-    });
-  }, [addDraftStopFromGps, gpsPosition, requestLocation, setIsManualPanelOpen]);
 
   const handleAddCandidateStop = useCallback(
     (candidate: PlaceCandidate): void => {
@@ -655,9 +603,6 @@ function StopraMapShell(): JSX.Element {
   );
 
   const hasActiveRoute = tripResponse?.status === 'planned';
-  const showActiveGpsBanner =
-    !mapPickTarget && !isMapInspectHintVisible && (gps.isTracking || gps.trackingStatus === 'error');
-  const gpsBannerWarning = gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error';
   const hasActiveSearchPanel = searchPanel.kind !== 'idle';
   const showPlaceCard =
     selectedPlace !== null && !mapPickTarget && !isManualPanelOpen && !hasActiveSearchPanel;
@@ -783,9 +728,7 @@ function StopraMapShell(): JSX.Element {
         markers={mapMarkers}
         geometry={tripResponse?.status === 'planned' ? tripResponse.geometry : null}
         routingMode={tripResponse?.status === 'planned' ? tripResponse.routing_mode : null}
-        gpsPosition={gps.trackedPosition ?? gpsPosition}
-        gpsUncertain={gps.isStale || gps.isInaccurate || gps.trackingStatus === 'error'}
-        gpsRecenterRequest={gpsRecenterRequest}
+        gpsPosition={gpsPosition}
         focusedStopId={focusedStopId}
         selectedPlace={selectedPlace}
         mapPickTarget={mapPickTarget}
@@ -811,46 +754,6 @@ function StopraMapShell(): JSX.Element {
           >
             Đóng
           </button>
-        </div>
-      ) : null}
-
-      {showActiveGpsBanner ? (
-        <div
-          role="status"
-          className={cn(
-            'pointer-events-auto absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-body shadow-md backdrop-blur md:right-auto md:max-w-sm',
-            gpsBannerWarning
-              ? 'border-warning-border bg-warning-soft text-warning'
-              : 'border-line bg-surface text-ink',
-          )}
-        >
-          <div className="min-w-0">
-            <p className="truncate font-semibold">
-              {gps.trackingError
-                ? gps.trackingError
-                : gps.trackedPosition
-                  ? `GPS · ${new Date(gps.trackedPosition.timestamp).toLocaleTimeString('vi-VN', {
-                      timeZone: 'Asia/Ho_Chi_Minh',
-                    })} · Sai số khoảng ${Math.ceil(gps.trackedPosition.accuracy)} m`
-                  : 'Đang chờ tín hiệu GPS...'}
-            </p>
-            {gps.isStale || gps.isInaccurate ? (
-              <p className="truncate text-body">
-                {gps.isStale ? 'Vị trí đã cũ' : ''}
-                {gps.isStale && gps.isInaccurate ? ' · ' : ''}
-                {gps.isInaccurate ? 'Độ chính xác thấp' : ''}
-              </p>
-            ) : null}
-          </div>
-          {gps.trackedPosition ? (
-            <button
-              type="button"
-              onClick={handleRecenterGps}
-              className="min-h-11 shrink-0 rounded-lg border border-line bg-surface px-2.5 text-body font-semibold text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-            >
-              Về vị trí
-            </button>
-          ) : null}
         </div>
       ) : null}
 
@@ -887,7 +790,6 @@ function StopraMapShell(): JSX.Element {
             onFocusStop={setFocusedStopId}
             onStartMapPick={handleStartMapPick}
             onAddCandidateStop={handleAddCandidateStop}
-            onAddGpsStartStop={handleAddGpsStartStop}
             onRemoveDraftStop={removeDraftStop}
             onSetDraftStopRole={setDraftStopRole}
             onSubmitDraftStops={() => {
@@ -930,16 +832,12 @@ function StopraMapShell(): JSX.Element {
           onSubmitPrompt={handleSubmitPrompt}
           uiStatus={uiStatus}
           loadingStage={loadingStage}
-          gps={gps}
-          onToggleGps={handleToggleGps}
-          onRecenterGps={handleRecenterGps}
+          gpsError={gps.error}
           isSpeechSupported={isSpeechSupported}
           speechStatus={speechStatus}
           speechError={speechError}
           useBrowserFallback={useBrowserFallback}
           onToggleSpeech={handleToggleSpeech}
-          isManualPanelOpen={isManualPanelOpen}
-          onToggleManualPanel={handleToggleManualPanel}
           healthStatus={healthStatus}
           searchPanel={searchPanel}
           isPlaceSearching={isPlaceSearching}

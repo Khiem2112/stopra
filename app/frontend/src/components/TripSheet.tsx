@@ -43,7 +43,6 @@ type TripSheetProps = {
   onFocusStop: (stopId: string) => void;
   onStartMapPick: (target: MapPickTarget) => void;
   onAddCandidateStop: (candidate: PlaceCandidate) => void;
-  onAddGpsStartStop: () => void;
   onRemoveDraftStop: (stopId: string) => void;
   onSetDraftStopRole: (stopId: string, role: 'start' | 'end' | 'middle') => void;
   onSubmitDraftStops: () => void;
@@ -460,7 +459,6 @@ export function TripSheet({
   onFocusStop,
   onStartMapPick,
   onAddCandidateStop,
-  onAddGpsStartStop,
   onRemoveDraftStop,
   onSetDraftStopRole,
   onSubmitDraftStops,
@@ -876,23 +874,6 @@ export function TripSheet({
                 onSelectCandidate={onAddCandidateStop}
                 onRequestMapPick={() => onStartMapPick({ kind: 'manual' })}
               />
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onStartMapPick({ kind: 'manual' })}
-                  className="min-h-11 rounded-lg border border-brand-border bg-brand-soft px-3 text-body font-semibold text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-                >
-                  Chọn điểm trên bản đồ
-                </button>
-                <button
-                  type="button"
-                  onClick={onAddGpsStartStop}
-                  className="min-h-11 rounded-lg border border-brand-border bg-brand-soft px-3 text-body font-semibold text-brand hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring"
-                >
-                  Thêm GPS làm điểm đầu
-                </button>
-              </div>
 
               {draftStops.length > 0 ? (
                 <div className="space-y-2">
