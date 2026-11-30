@@ -1,33 +1,55 @@
 # Stopra
 
-Stopra is an AI-assisted multi-stop route planning application using OpenStreetMap and supplementary Overture Places data for the Ho Chi Minh City area. Users describe errands or delivery stops in natural language, and Stopra extracts structured waypoints, geocodes locations via PostgreSQL/PostGIS, computes optimal visit order and road geometry via self-hosted OSRM, and degrades gracefully when downstream dependencies fail. See [place data and source conditions](./docs/PLACE_DATA.md).
+Stopra is a mobile-first map app for planning driving routes with 2–15 stops in Ho Chi Minh City. Search for places, describe a trip in Vietnamese, or build a list of stops directly on the map. Stopra shows the visit order, road route, distance, and estimated travel time.
 
-## Tech Stack
+**[Try the live demo](https://stopra.learning-pulse.xyz/)**
 
-- **Backend**: Python 3.12, FastAPI, Pydantic v2, SQLAlchemy (async), GeoAlchemy2
-- **Spatial Database & Search**: PostgreSQL + PostGIS + `pg_trgm` + `unaccent` (populated offline from OSM and Overture Places)
-- **Routing Engine**: Self-hosted OSRM (compiled offline from the Ho Chi Minh City OSM extract)
-- **Caching & Rate Limiting**: Redis 7
-- **AI Layer**: Provider-agnostic external LLM APIs (Google Gemini, OpenAI/ChatGPT, Anthropic Claude, OpenRouter, etc.) configured via an ordered provider list with per-provider retry/fallback and strict Pydantic structured output (strictly separated from coordinate and distance computation)
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL JS + OpenFreeMap vector tiles (Mobile-First PWA)
-- **API Testing**: Bruno (`testing/`)
-- **Infrastructure, Ingress & CI**: Docker Compose (on AWS EC2), Nginx same-origin reverse proxy, Cloudflare HTTPS subdomain (DNS proxy or Cloudflare Tunnel), AWS CloudFormation IaC, and GitHub Actions (`infra/`)
+Explore the [technical architecture](./Technical.md) for the design decisions behind geocoding, AI-assisted planning, AWS infrastructure, and release automation.
 
-## Repository Layout
+## App preview
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for the complete directory breakdown and component boundaries.
+### Multi-stop routing
 
-Day tourism planning, account history, snapshot sharing and foreground GPS are documented in [Tourism Operations](./docs/TOURISM_OPERATIONS.md) and [GPS Tracking](./docs/GPS_TRACKING.md). Open `/day` for the tourism planner; its catalog requires verified content published through the admin API. See [implementation and verification status](./report/REPORT-TASK-07-12-PROGRESS.md).
+<img src="./docs/images/stopra-route.webp" width="360" alt="Stopra mobile map showing a four-stop driving route with numbered stops, distance, and estimated travel time">
 
-## Quick Start (Local Development)
+OSRM calculated this route locally using Ho Chi Minh City place fixtures selected through the app. The basemap uses OpenFreeMap, OpenMapTiles, and OpenStreetMap data. [Map data and attribution](./docs/PLACE_DATA.md)
 
-1. Copy environment variables:
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-2. Run the one-time offline data preparation steps for Ho Chi Minh City OSM data: download the `.osm.pbf` extract, compile the OSRM graph, and seed PostGIS (see `script/README.md` and `infra/README.md`). These artifacts persist in local/EBS volumes and do not re-run on normal application restarts.
-3. Start core services:
-   ```powershell
-   docker compose -f infra/docker/docker-compose.yml up -d --build
-   ```
-4. Open the Bruno collection in `testing/` to verify `/api/v1/health`, geocoding, and OSRM endpoints.
+### Day planner
+
+<img src="./docs/images/stopra-day-planner.webp" width="360" alt="Stopra day planner on a mobile viewport with controls for start and end points, date, time, group size, and budget">
+
+Open `/day` to plan an outing. The planner uses places whose opening hours have been verified and published. [Tourism operations](./docs/TOURISM_OPERATIONS.md)
+
+## Features
+
+- **Place search and discovery.** Find addresses, landmarks, or categories near a landmark. Resolve ambiguous matches by selecting a candidate or dropping a pin.
+- **Route planning and editing.** Type or dictate a Vietnamese trip, or add stops manually and drag to reorder them. Set a start or finish, plan a return trip, and insert stops into an existing route.
+- **Location on the map.** Use a one-time GPS fix as your starting point or opt in to foreground tracking with an accuracy indicator. [GPS behavior](./docs/GPS_TRACKING.md)
+- **Day itineraries.** Compare plans by interests, cost, or travel time using opening hours, required stops, and a group budget. Save and replan itineraries with an account, share a snapshot through an expiring link, or export stops to Google Maps. [Tourism and sharing](./docs/TOURISM_OPERATIONS.md)
+- **Clear degraded-mode feedback.** If OSRM is unavailable, the map labels the straight-line estimate. Manual planning remains available when AI parsing is unavailable. [Routing and recovery](./Technical.md)
+
+## Run locally
+
+Use Docker with Compose, PowerShell, Bash with access to Docker, and Python 3.12. Run these commands from the repository root. The data preparation and import are one-time steps for a new local volume. [Data and seeding guide](./script/README.md)
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+./script/download_hcmc_osm.ps1
+bash infra/osrm/prepare_osrm.sh
+
+docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --wait postgres
+python -m venv app/backend/.venv
+& app/backend/.venv/Scripts/python.exe -m pip install -e app/backend
+& app/backend/.venv/Scripts/python.exe script/seed_osm_places.py
+
+docker compose --env-file .env -f infra/docker/docker-compose.yml up -d --build
+```
+
+Open [the app on localhost:3000](http://localhost:3000) and check [dependency health](http://localhost:3000/api/v1/health). Try searching for `Chợ Bến Thành`, add it to the route, then search for a second stop and calculate the route. You can use manual planning with the default credentials. Set an LLM provider key in `.env` for natural-language trip parsing and an ElevenLabs key for dictation. [Environment template](./.env.example)
+
+## Further reading
+
+- **System design and code layout.** [Technical architecture](./Technical.md) and [repository structure](./ARCHITECTURE.md)
+- **Deployment and verification.** [EC2 deployment and recovery runbook](./docs/DEPLOYMENT.md), [GitHub Actions workflow](./.github/workflows/ci.yml), [isolated CI fixtures](./testing/fixtures/ci/README.md), and [Bruno API collection](./testing/bruno.json)
+- **Geospatial data.** [OpenStreetMap and Overture data sources, coverage, and attribution](./docs/PLACE_DATA.md) and [offline imports](./script/README.md)
+- **Product behavior.** [Documentation index](./docs/README.md), [place search](./docs/PLACE_RECOMMENDATION_FLOW.md), and [Vietnamese voice input](./docs/VOICE_INPUT.md)
