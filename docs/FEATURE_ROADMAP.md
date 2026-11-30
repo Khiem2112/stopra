@@ -1,112 +1,112 @@
-# Lộ trình phát triển tính năng Stopra
+# Stopra feature roadmap
 
-- Ngày cập nhật: 2026-11-28.
-- Trạng thái: yêu cầu và thứ tự ưu tiên đã được người dùng xác nhận. Đã bổ sung nền dữ liệu Overture Places trong PostGIS; các tính năng sản phẩm dưới đây chưa được triển khai.
-- Mục đích: lưu phạm vi phát triển để tư vấn và lập kế hoạch; phân biệt phần dữ liệu đã có với tính năng tương lai.
+- Last updated: 2026-11-28.
+- Status: requirements and priorities have been confirmed by the user. Overture Places data is now available in PostGIS; the product features below have not yet been implemented.
+- Purpose: record the development scope for discussion and planning, distinguishing available data from future features.
 
-## Các quyết định đã chốt
+## Confirmed decisions
 
-- Hỗ trợ nhiều người dùng; lịch sử và hồ sơ sở thích cần gắn với đúng người dùng.
-- Admin quản lý cấu hình mô hình, nhà cung cấp và API key dùng chung của hệ thống.
-- Phạm vi ban đầu là TP.HCM; mở rộng khu vực sau.
-- Lập lịch du lịch trong một ngày, nhận giờ bắt đầu, tổng thời gian, sở thích và ngân sách.
-- Giá tham khảo và giờ mở cửa do admin nhập hoặc kiểm tra, kèm nguồn và ngày cập nhật. Thiếu giá phải hiển thị chưa có giá.
-- Ưu tiên tính năng du lịch và các phương án phù hợp sở thích trước.
+- Support multiple users; history and preference profiles must belong to the correct user.
+- Administrators manage shared system models, providers, and API keys.
+- Start with Ho Chi Minh City and expand to other areas later.
+- Plan tourism within a single day using start time, available duration, interests, and budget.
+- Administrators enter or verify reference prices and opening hours, with sources and update dates. Missing prices must be shown as unknown.
+- Prioritize tourism and itinerary alternatives that match user preferences.
 
-## Thứ tự ưu tiên
+## Priority order
 
-### Ưu tiên 1: Lập lịch du lịch và ước tính chi phí
+### Priority 1: Tourism scheduling and cost estimates
 
-- Đề xuất điểm tham quan, quán ăn và địa điểm vui chơi cụ thể tại TP.HCM.
-- Nhận điểm xuất phát, giờ bắt đầu, thời gian có thể dành cho chuyến đi, sở thích, ngân sách và số người.
-- Kết hợp thời gian di chuyển, thời gian tham quan, giờ mở cửa và thời gian ăn uống để tạo lịch trong một ngày.
-- Cho phép thay địa điểm hoặc bỏ điểm ghé và cập nhật lịch trình tương ứng.
-- Hiển thị khoảng chi phí tham khảo, đơn vị tính theo người hoặc nhóm, nguồn và ngày cập nhật.
-- Phân biệt các khoản đã biết và chưa có giá; không coi khoản chưa biết là miễn phí hoặc khẳng định tổng chi phí nằm trong ngân sách khi dữ liệu chưa đủ.
-- Tận dụng tìm kiếm địa điểm hiện có để người dùng chọn và thay điểm ghé.
+- Suggest specific attractions, restaurants, and entertainment venues in HCMC.
+- Accept a starting point, start time, available trip duration, interests, budget, and group size.
+- Combine travel time, visit duration, opening hours, and meal time into a one-day schedule.
+- Allow users to replace places or remove stops and update the itinerary accordingly.
+- Show reference cost ranges, whether charged per person or group, sources, and update dates.
+- Distinguish known costs from missing prices. Do not treat unknown prices as free or claim that a trip is within budget when data is incomplete.
+- Reuse existing place search to select and replace stops.
 
-Điều kiện nền: có tập địa điểm đủ tin cậy, dữ liệu tham quan và công cụ để admin cập nhật nội dung. Đã có batch import OSM và Overture Places vào PostGIS. Hướng tiếp theo là chuyên viên ghi nhận/chỉnh sửa địa điểm trên map, kèm nguồn, ngày xác minh và quy trình duyệt; quyền cụ thể chưa chốt và công cụ chưa triển khai. Xem [dữ liệu địa điểm](./PLACE_DATA.md). Quản lý dữ liệu địa điểm phục vụ giai đoạn này khác với cấu hình mô hình AI ở ưu tiên 6.
+Prerequisites: a trustworthy place catalog, visit metadata, and tools for administrators to update content. Batch imports of OSM and Overture Places into PostGIS already exist. The next direction is expert place capture and editing on the map, including sources, verification dates, and approval; detailed permissions are undecided and the tools are not implemented. See [place data](./PLACE_DATA.md). Place-content administration for this phase is separate from AI model configuration under priority 6.
 
-### Ưu tiên 2: Đề xuất các lộ trình phù hợp hơn
+### Priority 2: Better itinerary alternatives
 
-- Tạo các phương án có sự khác biệt về điểm ghé hoặc lịch trình, chẳng hạn ưu tiên sở thích, tiết kiệm chi phí hoặc ít di chuyển.
-- Cho người dùng so sánh thời gian, chi phí tham khảo, điểm ghé và lý do đề xuất.
-- Giữ các điểm người dùng đã cố định và các ràng buộc bắt buộc khi tạo phương án khác.
-- Bắt đầu với sở thích do người dùng khai báo và cách chấm điểm có thể giải thích; việc học từ lịch sử hành vi là hướng mở rộng sau.
-- Phân biệt phương án lịch trình khác với đường đi khác giữa cùng các điểm.
+- Generate alternatives with different stops or schedules, such as preference-focused, lower-cost, or lower-travel options.
+- Let users compare time, reference cost, stops, and the reasons for each suggestion.
+- Preserve pinned places and mandatory constraints when generating alternatives.
+- Start with explicitly declared preferences and explainable scoring; learning from behavioral history is a later extension.
+- Distinguish alternative itineraries from alternative roads between the same stops.
 
-### Ưu tiên 3: Lưu lịch sử và tìm kiếm chuyến đi
+### Priority 3: Trip history and search
 
-- Lưu và mở lại các lịch trình của từng người dùng.
-- Tìm kiếm chuyến đã lưu theo tên chuyến, địa điểm hoặc khoảng ngày; bộ lọc cụ thể sẽ được chốt khi thiết kế tính năng.
-- Cho phép đặt tên và lập lại từ một chuyến cũ.
-- Lưu bản chụp lịch trình và giá tham khảo tại thời điểm tạo; tính lại dữ liệu khi người dùng chủ động yêu cầu lập lại.
-- Phân biệt lịch sử lập kế hoạch với lịch sử di chuyển GPS thực tế.
+- Save and reopen each user's itineraries.
+- Search saved trips by trip name, place, or date range; specific filters will be finalized during feature design.
+- Allow naming trips and replanning from an earlier trip.
+- Save itinerary and reference-price snapshots at creation time; recalculate only when the user explicitly requests replanning.
+- Distinguish planning history from actual GPS travel history.
 
-Điều kiện nền: có tài khoản và kiểm tra quyền sở hữu dữ liệu trước khi cung cấp lịch sử cho nhiều người dùng. Tìm kiếm chuyến đi ở giai đoạn này là tìm trong lịch sử, khác với tìm kiếm địa điểm trên bản đồ.
+Prerequisites: accounts and ownership checks before offering private history to multiple users. Trip search in this phase means searching saved history, separately from map place search.
 
-### Ưu tiên 4: Chia sẻ tuyến đường
+### Priority 4: Route sharing
 
-- Chia sẻ bằng link Stopra để giữ lịch trình, điểm ghé, ghi chú và chi phí tham khảo.
-- Hỗ trợ mở các điểm ghé theo thứ tự trên Google Maps; tuyến dài có thể cần chia thành nhiều chặng theo giới hạn nền tảng.
-- Cân nhắc định dạng JSON có phiên bản để xuất và nhập lại trong Stopra.
-- Thiết kế quyền xem, thu hồi link và dữ liệu được chia sẻ; không mặc định công khai toàn bộ lịch sử hoặc vị trí GPS.
-- Chốt riêng việc link chia sẻ giữ một bản chụp hay cập nhật theo chỉnh sửa của chủ chuyến.
+- Share through a Stopra link preserving the itinerary, stops, notes, and reference costs.
+- Support opening stops in order in Google Maps; long routes may need multiple segments because of platform limits.
+- Consider a versioned JSON format for exporting and importing within Stopra.
+- Design viewing permissions, link revocation, and the shared fields; do not make all history or GPS locations public by default.
+- Decide separately whether a shared link keeps a snapshot or follows the owner's edits.
 
-### Ưu tiên 5: Theo dõi GPS vị trí hiện tại
+### Priority 5: Current-location GPS tracking
 
-- Cập nhật vị trí hiện tại trên bản đồ khi người dùng bật theo dõi và đang mở ứng dụng.
-- Cho phép bật, tắt và đưa bản đồ về vị trí hiện tại.
-- Hiển thị trạng thái mất quyền, mất tín hiệu hoặc vị trí đã cũ để người dùng biết mức độ tin cậy.
-- Chốt riêng nhu cầu lưu vệt di chuyển, nhận biết đến điểm ghé và tính lại tuyến khi lệch đường.
-- Theo dõi khi khóa màn hình hoặc ứng dụng chạy nền là phạm vi riêng, cần đánh giá giới hạn PWA và nhu cầu ứng dụng native.
+- Update the current position on the map when tracking is enabled and the app is visible.
+- Support enabling, disabling, and recentering on the current position.
+- Show permission loss, signal loss, or stale-location status so users understand reliability.
+- Decide separately whether to store trails, detect arrival, or recalculate after route deviation.
+- Tracking while the screen is locked or the app is in the background is a separate scope requiring evaluation of PWA limitations and native-app needs.
 
-### Ưu tiên 6: Cấu hình mô hình và API key
+### Priority 6: Model and API-key configuration
 
-- Chỉ admin được quản lý provider, mô hình mặc định, phương án dự phòng và API key dùng chung.
-- Có chức năng kiểm tra kết nối và hiển thị trạng thái cấu hình.
-- Bổ sung giới hạn sử dụng để quản lý chi phí khi nhiều người dùng dùng chung tài khoản provider.
-- Không trả API key đầy đủ về giao diện sau khi lưu hoặc ghi key vào log.
-- Lựa chọn nơi lưu secret và cơ chế áp dụng thay đổi cấu hình cần được chốt trong thiết kế kỹ thuật.
+- Only administrators can manage providers, default models, fallback options, and shared API keys.
+- Support connection testing and configuration status.
+- Add usage limits to manage costs when multiple users share a provider account.
+- Never return full API keys to the UI after saving or write them to logs.
+- Decide secret storage and configuration-activation behavior during technical design.
 
-Các giai đoạn trước tiếp tục dùng cấu hình AI phía server hiện có. Việc đưa cấu hình AI xuống cuối danh sách không trì hoãn công cụ quản lý nội dung du lịch ở ưu tiên 1.
+Earlier phases continue using the existing server-side AI configuration. Placing AI configuration last does not postpone the tourism-content tools under priority 1.
 
-## Bản Android sau MVP
+## Android after the MVP
 
-Phát hành Stopra trên CH Play với React Native app shell phụ trách GPS, micro và quyền thiết bị. Frontend React hiện tại nhận dữ liệu từ shell qua hooks và tái sử dụng luồng gợi ý lộ trình. [Định hướng tích hợp Android](./VOICE_INPUT.md#định-hướng-bản-android-trên-ch-play)
+Release Stopra on Google Play with a React Native app shell handling GPS, the microphone, and device permissions. The existing React frontend receives shell data through React hooks and reuses the route-suggestion flow. [Android integration direction](./VOICE_INPUT.md#android-release-direction-for-google-play)
 
-## Dữ liệu OSM và khả năng đề xuất địa điểm
+## OSM data and place recommendations
 
-OSM có thể chứa các quán ăn, quán cà phê và địa điểm vui chơi cụ thể, gồm tên, vị trí và các thuộc tính được người đóng góp bổ sung. Ví dụ:
+OSM can contain specific restaurants, cafés, and entertainment venues, including names, locations, and contributor-supplied attributes. Examples:
 
-- `amenity=restaurant`, `amenity=cafe`, `amenity=fast_food` cho cơ sở ăn uống.
-- `amenity=cinema`, `amenity=theatre` cho một số hoạt động giải trí.
-- `tourism=museum`, `tourism=attraction` cho điểm tham quan.
-- `leisure=park` và các giá trị `leisure` khác cho địa điểm giải trí, thể thao.
+- `amenity=restaurant`, `amenity=cafe`, and `amenity=fast_food` for food venues.
+- `amenity=cinema` and `amenity=theatre` for some entertainment activities.
+- `tourism=museum` and `tourism=attraction` for visitor attractions.
+- `leisure=park` and other `leisure` values for recreation and sports venues.
 
-Một địa điểm có trong OSM không có nghĩa mọi kiểu bản đồ đều tự động hiển thị tên hoặc đánh dấu địa điểm đó. Cần phân biệt dữ liệu OSM gốc, dữ liệu Stopra đã nhập và lớp hiển thị bản đồ.
+A place existing in OSM does not mean every map style automatically displays its name or marker. Distinguish raw OSM data, data imported into Stopra, and the map display layer.
 
-Trong repo hiện tại, `script/seed_osm_places.py` đã nhập các nhóm ăn uống và vui chơi vào bảng `places`. Tuy nhiên, một số loại được gộp: `fast_food` và `food_court` thành `restaurant`; `museum`, `gallery` và `attraction` thành `landmark`. Schema hiện chưa lưu các thuộc tính như loại món ăn, giờ mở cửa hoặc dữ liệu giá tham khảo.
+In the current repository, `script/seed_osm_places.py` imports food and entertainment categories into `places`. Some categories are grouped: `fast_food` and `food_court` become `restaurant`; `museum`, `gallery`, and `attraction` become `landmark`. The schema does not yet store attributes such as cuisine, opening hours, or reference prices.
 
-Giới hạn cần đánh giá là độ phủ, độ mới, mức chi tiết của dữ liệu và khả năng xếp hạng theo sở thích. Việc một địa điểm không xuất hiện trên bản đồ hiện tại chưa đủ để kết luận OSM không có địa điểm đó. Muốn xác định nguyên nhân cần kiểm tra lần lượt dữ liệu gốc, dữ liệu đã seed, truy vấn và lớp hiển thị.
+Evaluate coverage, freshness, detail, and preference-ranking capability. A place missing from the current map is insufficient evidence that OSM lacks it. To identify the cause, check the raw data, imported data, queries, and display layer in sequence.
 
-Nguồn địa điểm hiện tại gồm OSM và Overture Places, được gom trong PostGIS; PostGIS là nơi lưu và tra cứu. Dữ liệu Overture được lọc và liên kết về địa điểm chuẩn, có lưu ID và metadata nguồn. Nội dung du lịch chuyên sâu vẫn cần được chuyên viên kiểm tra. Không thu thập hàng loạt Google Maps vào CSDL riêng theo điều khoản tiêu chuẩn đã kiểm tra ngày 2026-11-27; xem [chi tiết nguồn dữ liệu và Google Maps](./PLACE_DATA.md). Các lựa chọn như OR-Tools, công cụ tìm kiếm riêng hoặc dịch vụ POI thương mại khác vẫn là đề xuất kỹ thuật, chưa phải quyết định đã chốt.
+Current place sources are OSM and Overture Places, consolidated in PostGIS for storage and lookup. Overture records are filtered and linked to canonical places while retaining source IDs and metadata. Detailed tourism content still needs expert verification. Do not bulk-collect Google Maps into a private database under the standard terms checked on 2026-11-27; see [data sources and Google Maps details](./PLACE_DATA.md). Options such as OR-Tools, a separate search engine, or other commercial POI services remain technical proposals rather than confirmed decisions.
 
-## Các ràng buộc giữ nguyên
+## Continuing constraints
 
-- LLM chỉ xử lý ngôn ngữ và ý định; tọa độ lấy từ GPS, pin do người dùng chọn hoặc dữ liệu địa điểm đã xác thực.
-- Khoảng cách và thời gian di chuyển do OSRM tính; Haversine là chế độ dự phòng được ghi nhãn ước lượng.
-- Chọn rõ phương tiện di chuyển trước khi cam kết chất lượng tuyến; graph `driving` hiện tại không tự trở thành graph đi bộ hoặc xe đạp khi đổi nhãn giao diện.
-- Giữ triển khai gọn bằng Docker Compose, EC2, CloudFormation và Cloudflare/Nginx.
-- OSM/Overture seeding và OSRM preprocessing tiếp tục là tác vụ batch offline.
+- LLMs handle only language and intent. Coordinates come from GPS, user-selected pins, or verified place data.
+- OSRM computes travel distance and duration; Haversine is a fallback clearly labeled as an estimate.
+- Select the transport mode explicitly before making route-quality commitments. Changing a UI label does not turn the current `driving` graph into a walking or cycling graph.
+- Keep deployment lean with Docker Compose, EC2, CloudFormation, and Cloudflare/Nginx.
+- OSM/Overture seeding and OSRM preprocessing remain offline batch jobs.
 
-## Nguồn tham khảo
+## References
 
-- [OSM: nhà hàng](https://wiki.openstreetmap.org/wiki/Tag:amenity%3Drestaurant).
-- [OSM: địa điểm du lịch](https://wiki.openstreetmap.org/wiki/Key:tourism).
-- [OSM: địa điểm giải trí, thể thao](https://wiki.openstreetmap.org/wiki/Key:leisure).
-- [OSM: giờ mở cửa](https://wiki.openstreetmap.org/wiki/Key:opening_hours).
-- [Google Maps URLs và giới hạn điểm trung gian](https://developers.google.com/maps/documentation/urls/get-started).
+- [OSM: restaurants](https://wiki.openstreetmap.org/wiki/Tag:amenity%3Drestaurant).
+- [OSM: tourism places](https://wiki.openstreetmap.org/wiki/Key:tourism).
+- [OSM: recreation and sports](https://wiki.openstreetmap.org/wiki/Key:leisure).
+- [OSM: opening hours](https://wiki.openstreetmap.org/wiki/Key:opening_hours).
+- [Google Maps URLs and intermediate-waypoint limits](https://developers.google.com/maps/documentation/urls/get-started).
 - [W3C: Geolocation](https://www.w3.org/TR/geolocation/).
 
-Các lựa chọn kỹ thuật và giới hạn dịch vụ bên ngoài cần được kiểm tra lại tại thời điểm thiết kế hoặc triển khai.
+Recheck technical choices and external-service limits at design or implementation time.

@@ -1,30 +1,30 @@
-# GPS khi Stopra đang hiển thị
+# Foreground GPS in Stopra
 
-Thiết kế được nghiên cứu và triển khai ngày 2026-11-27 theo yêu cầu người dùng.
+Researched and implemented on 2026-11-27 at the user's request.
 
-## Cơ sở kỹ thuật
+## Technical basis
 
-Geolocation cần secure context và quyền vị trí. Quyền ở trình duyệt không bảo đảm dịch vụ định vị của hệ điều hành đã bật. `watchPosition` báo thay đổi vị trí, không phải đồng hồ cập nhật cố định. `enableHighAccuracy` chỉ là gợi ý, có thể tốn pin hơn và không bảo đảm sai số nhỏ. `timeout` không bao gồm thời gian chờ người dùng cấp quyền. Xem [W3C Recommendation ngày 2026-03-24](https://www.w3.org/TR/2026/REC-geolocation-20260324/) và [MDN watchPosition](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition).
+The Geolocation API requires a secure context and location permission. Browser permission does not guarantee that operating-system location services are enabled. `watchPosition` reports position changes rather than providing fixed-interval updates. `enableHighAccuracy` is a hint, can consume more battery, and does not guarantee a small error radius. `timeout` excludes time spent waiting for the user to grant permission. See the [W3C Recommendation dated 2026-03-24](https://www.w3.org/TR/2026/REC-geolocation-20260324/) and [MDN watchPosition documentation](https://developer.mozilla.org/en-US/docs/Web/API/Geolocation/watchPosition).
 
-W3C quy định cập nhật cho document đang hoạt động và hiển thị. Trình duyệt còn có thể freeze hoặc discard trang nền, dừng cả timer và callback; không dùng service worker, setInterval hoặc PWA installation để hứa GPS khi khóa màn hình. Xem [Chrome Page Lifecycle](https://developer.chrome.com/docs/web-platform/page-lifecycle-api).
+W3C specifies updates for active, visible documents. Browsers may also freeze or discard background pages, stopping timers and callbacks. Service workers, `setInterval`, and PWA installation cannot guarantee GPS with a locked screen. See [Chrome Page Lifecycle](https://developer.chrome.com/docs/web-platform/page-lifecycle-api).
 
-## Giải pháp đã chọn
+## Selected approach
 
-- Mở rộng `useGeolocation`, không dùng thêm MapLibre GeolocateControl vì control đó sẽ sở hữu watcher khác.
-- Tách `position` một lần để chọn điểm đầu khỏi `trackedPosition` chỉ phục vụ marker. Việc di chuyển không sửa form, điểm ghim, kế hoạch hoặc phát sinh request mạng.
-- Chỉ tạo watcher khi người dùng bật và document hiển thị. Cấu hình high accuracy, timeout 10 giây và cache tối đa 5 giây là lựa chọn kỹ thuật cho foreground, không phải SLA của thiết bị.
-- Dừng watcher ngay khi visibility hidden, pagehide, freeze, tắt hoặc unmount. Dùng generation để callback của watcher cũ không cập nhật sau khi dừng. pageshow/resume chỉ khởi động lại khi người dùng vẫn bật chế độ.
-- Giữ timestamp và accuracy của fix. Sai số trên 100 m được cảnh báo; quá 30 giây hoặc chưa có fix sau resume/lỗi được đánh dấu cũ. Hai ngưỡng này là quy tắc hiển thị của Stopra. Một người đứng yên có thể không nhận callback mới; nhãn cũ chỉ mô tả tuổi dữ liệu, không kết luận người đó đã di chuyển hoặc thiết bị mất GPS.
-- Từ chối quyền dừng chế độ, cho bật lại chủ động. Timeout/mất tín hiệu giữ fix cuối và cảnh báo; bản đồ cùng kế hoạch vẫn dùng được. Không nhận tọa độ ngoài WGS84, NaN, accuracy âm hoặc timestamp sai.
-- Nút về GPS chỉ dịch tâm một lần. Callback GPS không gọi flyTo/easeTo, nên pan/zoom không bị giành lại.
-- `getCurrentPosition` không có API hủy. Khi clear/unmount/yêu cầu mới, vô hiệu callback và resolve promise cũ thành null để không thực hiện thao tác chọn điểm đến muộn.
+- Extend `useGeolocation`; do not add MapLibre's `GeolocateControl`, which would own another watcher.
+- Separate one-shot `position`, used to select the start, from `trackedPosition`, used only for the marker. Movement does not change the form, pins, plan, or trigger network requests.
+- Create a watcher only when the user opts in and the document is visible. High accuracy, a 10-second timeout, and a maximum cached age of 5 seconds are engineering choices for foreground use, not device service guarantees.
+- Stop immediately when the page becomes hidden, receives `pagehide` or `freeze`, the user disables tracking, or the component unmounts. Use a generation ID to prevent callbacks from old watchers updating state after cancellation. `pageshow`/`resume` restart tracking only if it remains enabled.
+- Retain each fix's timestamp and accuracy. Warn above 100 m of error; mark fixes stale after 30 seconds or when no new fix exists after resume/error. These are Stopra display rules. A stationary user may receive no new callback; the stale label describes data age, not proof of movement or GPS loss.
+- Permission denial disables tracking and allows an explicit retry. Timeouts or signal loss retain the last fix with a warning; the map and plan remain usable. Reject coordinates outside WGS84 bounds, NaN, negative accuracy, and invalid timestamps.
+- The GPS recenter button moves the map once. GPS callbacks do not call `flyTo`/`easeTo`, so they do not override manual pan/zoom.
+- `getCurrentPosition` has no cancellation API. On clearing, unmounting, or a new request, invalidate callbacks and resolve the old promise as `null` to prevent delayed destination selection.
 
-## Kiểm chứng
+## Verification
 
-Vitest dùng stub Geolocation để kiểm tra StrictMode, watcher duy nhất, dừng/bật lại, hidden/visible, pagehide/pageshow, callback cũ, permission, timeout, dữ liệu cũ/sai số lớn, tọa độ sai và GPS một lần. Kiểm tra stub không thay thế thử nghiệm GPS thật trên thiết bị.
+Vitest uses a Geolocation stub to check StrictMode, a single watcher, stop/restart, hidden/visible states, `pagehide`/`pageshow`, obsolete callbacks, permissions, timeouts, stale/inaccurate fixes, invalid coordinates, and one-shot GPS. Stub tests do not replace real-device GPS testing.
 
-Python Playwright headless tại `localhost:5173` cũng đã kiểm tra giao diện mobile, một watcher, cập nhật accuracy, nút về GPS, dừng watcher, prompt không đổi và không có POST từ live GPS. Không ghi nhận lỗi JavaScript/console. Panel điều khiển giới hạn chiều cao và cuộn riêng trên mobile để còn vùng bản đồ thao tác được. Chạy `script/qa/test_local_webapp.py --scenario gps` để kiểm tra lại. Kết quả nằm trong `data/testing/webapp/`.
+Headless Python Playwright at `localhost:5173` also checked the mobile UI, one watcher, accuracy updates, recentering, stopping, unchanged prompts, and no POST requests from live GPS. No JavaScript or browser-console errors were observed. The control panel has a height limit and independent scrolling on mobile to preserve an interactive map area. Rerun with `script/qa/test_local_webapp.py --scenario gps`. Results are in `data/testing/webapp/`.
 
-Trên HTTPS bằng điện thoại, kiểm tra cấp/từ chối quyền, bật/tắt nhiều lần, đi bộ đổi vị trí, đổi tab, khóa màn hình và mở lại, bật/tắt dịch vụ vị trí hệ điều hành, pan/zoom rồi bấm về GPS. Khi tab bị discard hoặc trang tải lại, yêu cầu người dùng bật lại, không tự khôi phục theo dõi từ localStorage.
+On a phone over HTTPS, test granting/denying permission, repeated toggles, walking to change position, switching tabs, locking/unlocking the screen, toggling OS location services, and manual pan/zoom followed by recentering. After a discarded tab or page reload, require users to enable tracking again rather than restoring it automatically from `localStorage`.
 
-Phạm vi không gồm lưu vệt, chia sẻ vị trí trực tiếp, nhận biết đến điểm, tự tính lại tuyến hoặc ứng dụng native.
+The scope excludes trail storage, live location sharing, arrival detection, automatic rerouting, and a native app.

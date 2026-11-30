@@ -1,116 +1,116 @@
-# Quyết định cần chốt cho TASK-07 đến TASK-12
+# Decisions for TASK-07 through TASK-12
 
-Ngày lập: 2026-11-27.
+Created: 2026-11-27.
 
-Trạng thái: Người dùng đã chọn các quy tắc A còn lại cho TASK-07 đến TASK-10, với điều chỉnh bên dưới. Nội dung Q11 là thiết kế kỹ thuật được giao cho agent nghiên cứu; Q12 hoãn, không được coi là đã duyệt.
+Status: the user selected the remaining option A rules for TASK-07 through TASK-10, subject to the adjustments below. Q11 is technical design delegated to the agent for research; Q12 is deferred and must not be treated as approved.
 
-## Quyết định người dùng ngày 2026-11-27
+## User decisions on 2026-11-27
 
-- “chưa cần làm luồng gán địa danh trên bản đồ”: không xây công cụ nội dung gán/tạo địa danh trên map. Tái sử dụng địa điểm đã có trong PostGIS; metadata du lịch quản lý qua API admin, không thêm UI gán địa danh. Luồng chọn điểm chuyến hiện hữu giữ nguyên.
-- “không cần check số lần đăng nhập sai”: không thêm bộ đếm đăng nhập sai, khóa tài khoản hoặc quota đăng nhập mới. Không thay rate limit admin hiện có.
-- “chưa cần làm cấu hình AI trên giao diện”: hoãn TASK-12 và không thêm cơ chế lưu/quản trị secret mới. Provider/key tiếp tục theo env hiện có.
-- “giải pháp track GPS thì cần bạn tự research thêm”: nghiên cứu W3C/MDN/Chrome rồi triển khai foreground tracking trong hook GPS hiện có.
-- Câu trả lời tiếp theo: “Dùng các quy tắc A còn lại” cho TASK-07 đến TASK-10. Những đề xuất trái với các điều chỉnh trên bị thay thế.
-- Chỉ kiểm tra giao diện/HTTP tại `localhost:5173` hoặc URL đang deploy; không mở frontend/backend HTTP ở cổng thử riêng. Các test ASGI/database cô lập tiếp tục dùng harness, không seed nội dung tổng hợp vào database đang phục vụ.
-- Người dùng yêu cầu thử local lại bằng `webapp-testing`, không dùng Computer Use. Dùng Python Playwright headless với server hiện có tại `http://localhost:5173`.
+- Defer map-based place assignment: do not build place-assignment/creation content tools on the map. Reuse existing PostGIS places and manage tourism metadata through the admin API without a place-assignment UI. Preserve the existing trip-point selection flow.
+- The user does not require failed-login counting: do not add failure counters, account lockouts, or new login quotas. Preserve existing admin rate limits.
+- Defer AI configuration in the UI: postpone TASK-12 without adding new secret storage or administration. Providers and keys continue using the existing environment configuration.
+- The user delegated GPS solution research to the agent: research W3C/MDN/Chrome guidance and implement foreground tracking in the existing GPS hook.
+- The subsequent response approved the remaining option A rules for TASK-07 through TASK-10. Proposals conflicting with the adjustments above are superseded.
+- Check UI/HTTP only at `localhost:5173` or the deployed URL; do not start frontend/backend HTTP servers on separate test ports. Isolated ASGI/database tests continue using the harness without seeding synthetic content into the serving database.
+- The user requested another local pass using `webapp-testing`, without Computer Use. Use headless Python Playwright against the existing server at `http://localhost:5173`.
 
-Đã đọc sáu task, `BUSINESS_LOGIC.md`, `FEATURE_ROADMAP.md`, `PLACE_DATA.md` và các module xác thực admin, provider, persistence chuyến, GPS hiện có. Repo hiện có admin session riêng, chưa có tài khoản người dùng; chuyến hiện tại chưa có owner; nguồn địa điểm chưa có metadata du lịch đã duyệt. Bbox import không phải ranh giới TP.HCM.
+The six tasks, `BUSINESS_LOGIC.md`, `FEATURE_ROADMAP.md`, `PLACE_DATA.md`, and existing admin authentication, provider, trip persistence, and GPS modules were reviewed. At that point, the repository had separate admin sessions but no user accounts; trips had no owner, and place sources had no approved tourism metadata. The import bbox is not the HCMC boundary.
 
-## Cách trả lời
+## Response options
 
-- A: Dùng toàn bộ phương án A bên dưới cho phiên bản đầu, gồm các giới hạn được công bố.
-- B: Dùng A nhưng bổ sung chuyên viên và người duyệt riêng ngay trong TASK-07; người nhập không tự duyệt phiên bản mình sửa. Các quyết định khác giữ như A.
-- C: Nêu những mục cần thay đổi theo nhãn Q7 đến Q12; các mục còn lại chỉ được xem là chấp thuận nếu người dùng nói rõ.
+- A: use all option A proposals below for the initial release, including the disclosed limits.
+- B: use A but introduce separate contributor and reviewer roles in TASK-07; authors cannot approve their own revisions. Other decisions remain as in A.
+- C: identify changes by labels Q7 through Q12; remaining items count as approved only when the user explicitly says so.
 
-## Q7: Lịch một ngày và nội dung du lịch
+## Q7: One-day schedules and tourism content
 
-Phương án A:
+Option A:
 
-- Chỉ hỗ trợ ô tô với graph OSRM `driving` hiện tại; không gắn nhãn xe máy, đi bộ hoặc xe đạp cho graph đó.
-- Chỉ gợi ý địa điểm được admin xác nhận thuộc TP.HCM. Xác nhận phạm vi là thuộc tính nội dung được duyệt; không dùng bbox import hoặc trường city mặc định làm bằng chứng ranh giới. Địa điểm tỉnh khác bị loại khỏi lịch du lịch. Điểm đầu/cuối người dùng chọn ngoài phạm vi được yêu cầu đổi trước khi lập lịch.
-- Admin hiện có được nhập, sửa, duyệt và ngừng xuất bản. Chưa tạo vai trò chuyên viên/người duyệt riêng trong bản đầu. Trạng thái nháp, đã xuất bản, ngừng hoạt động; chỉnh sửa thông tin đã xuất bản tạo nháp mới, bản đã duyệt chỉ đổi khi xuất bản. Lưu người sửa, người duyệt, thời điểm và nguồn của phiên bản.
-- Ngân sách là tổng VND cho cả nhóm, chỉ gồm vé/hoạt động và ăn uống được khai báo; không gồm xăng, taxi, đỗ xe, lưu trú hoặc mua sắm. Công bố rõ phạm vi này trong form và kết quả. Giá theo người nhân số người; giá theo nhóm tính một lần. Chỉ nhận VND, khoảng giá không âm, nguồn và ngày xác minh; giá 0 vẫn cần xác minh.
-- Ngân sách là ràng buộc trên cận trên của các khoản đã biết. Nếu có khoản chưa có giá, cho trả lịch với trạng thái chi phí chưa đầy đủ, không khẳng định trong ngân sách. Không có lịch thỏa ràng buộc thì trả lý do và cách nới ngân sách/thời gian, không tự nới.
-- Thời lượng ghé do admin nhập; giờ mở cửa theo các khoảng trong tuần và ngoại lệ theo ngày, múi giờ Asia/Ho_Chi_Minh. Thiếu giờ, thiếu thời lượng hoặc dữ liệu giờ quá 90 ngày không được tự đưa vào lịch khả thi; điểm ghim gặp tình huống này trả yêu cầu xác minh. Giá quá 90 ngày được coi là chưa có giá hợp lệ.
-- Toàn bộ lịch phải nằm trong ngày địa phương đã chọn; tính cả di chuyển, chờ mở cửa và ghé thăm. Ăn uống là điểm ghé có thời lượng, không cộng một bữa ăn không có địa điểm/giá nguồn.
-- Dùng bộ lập lịch xác định với tìm kiếm giới hạn, tái sử dụng PostGIS và OSRM; chưa thêm solver. Tối đa 30 ứng viên và 8 điểm hoạt động, đồng thời tuân thủ giới hạn 15 điểm hiện có. Điểm đầu/cuối/ghim là bắt buộc; điểm bị loại không được tự thêm lại. OSRM fallback được trả kèm cảnh báo thời gian chỉ là ước lượng.
+- Support cars only with the current OSRM `driving` graph; do not label that graph as motorcycle, walking, or cycling routing.
+- Suggest only places confirmed by an administrator to belong to HCMC. Geographic eligibility is an approved content attribute; the import bbox or default `city` field is not boundary evidence. Exclude places in other provinces from tourism itineraries. Ask users to replace selected start/end points outside the supported area before scheduling.
+- Existing administrators may create, edit, approve, and suspend publication. Do not add separate contributor/reviewer roles in the initial version. States are draft, published, and inactive. Editing published information creates a new draft; approved content changes only upon publication. Record editor, reviewer, timestamps, and revision sources.
+- Budget is the total group amount in VND, covering only listed admissions/activities and meals. Exclude fuel, taxis, parking, accommodation, and shopping. Disclose this scope in the form and results. Multiply per-person prices by group size; charge per-group prices once. Accept only VND, nonnegative price ranges, sources, and verification dates. A zero price still requires verification.
+- Budget constrains the upper bound of known costs. If any price is unknown, an itinerary may be returned with incomplete-cost status but must not be claimed to fit the budget. If no itinerary meets the constraints, explain why and how the user can relax budget/time limits; do not relax them automatically.
+- Administrators enter visit durations. Opening hours use weekly intervals and date exceptions in Asia/Ho_Chi_Minh. Missing hours, missing durations, or hours data older than 90 days cannot establish a feasible itinerary; pinned places in this condition require verification. Prices older than 90 days count as unknown.
+- The complete itinerary must fit within the selected local day, including travel, waiting for opening, and visits. Meals are stops with durations; do not add meals without a venue or sourced price.
+- Use deterministic bounded scheduling, reusing PostGIS and OSRM without introducing another solver. Limit to 30 candidates and 8 activity stops, while respecting the existing 15-point limit. Start/end/pinned stops are mandatory; excluded places must not be reintroduced automatically. OSRM fallback includes a warning that travel times are estimates.
 
-Lựa chọn thay thế: B dùng quy trình chuyên viên/người duyệt ở phần cách trả lời. C có thể yêu cầu thêm phương tiện hoặc ranh giới hành chính chuẩn, nhưng cần bổ sung dữ liệu và graph phù hợp trước khi cam kết.
+Alternatives: B uses the contributor/reviewer process above. C may request other transport modes or an authoritative administrative boundary, but the appropriate data and graph are required before making commitments.
 
-## Q8: Phương án thay thế
+## Q8: Alternative itineraries
 
-Phương án A:
+Option A:
 
-- Tối đa ba phương án: ưu tiên sở thích, tiết kiệm và ít di chuyển. Xếp hạng xác định; ID địa điểm là khóa phân xử cuối khi bằng điểm.
-- Bắt buộc giữ điểm đầu, cuối, điểm ghim, ngày, thời gian, quy tắc giờ mở cửa và ngân sách Q7. Người dùng ghim/bỏ ghim điểm và loại điểm ngay trên danh sách, sau đó chủ động tính lại.
-- Ưu tiên sở thích theo số điểm phù hợp tag đã duyệt; tiết kiệm theo cận trên chi phí khi toàn bộ giá đủ; ít di chuyển theo thời gian di chuyển. Không dùng confidence nguồn làm độ hấp dẫn. Thông tin thiếu thì không gắn nhãn rẻ nhất hoặc so sánh chi phí chắc chắn.
-- Hai phương án phải khác ít nhất một địa điểm hoạt động; chỉ đổi nhãn hoặc đảo thứ tự cùng tập điểm không đủ. Nếu chỉ có một lịch thì trả một lịch và lý do không có lịch khác; không có lịch thì trả trạng thái không khả thi.
-- Giới hạn toàn request 15 giây, tối đa 12 lời gọi OSRM bao gồm retry. Hết giới hạn chỉ trả các phương án đã hoàn thành kèm trạng thái chưa đầy đủ; không trả lịch đang tính dở. Không giữ transaction DB trong lúc gọi routing.
+- Return at most three alternatives: preference-focused, lower-cost, and lower-travel. Ranking is deterministic, with place ID as the final tie-breaker.
+- Preserve start, end, pinned stops, date, time, opening-hours rules, and the Q7 budget. Users pin/unpin or exclude stops in the list, then explicitly recalculate.
+- Preference ranking counts matches to approved tags; cost ranking uses the cost upper bound only when all prices are known; travel ranking uses travel time. Source confidence is not attractiveness. Missing information prevents definitive cheapest labels or cost comparisons.
+- Two alternatives must differ by at least one activity place. Relabeling or reordering the same set is insufficient. If only one itinerary exists, return it with an explanation; if none exists, return an infeasible state.
+- Limit the whole request to 15 seconds and 12 OSRM calls, including retries. At the limit, return only completed alternatives with incomplete-search status; never return a half-calculated itinerary. Do not hold a database transaction while calling routing services.
 
-Lựa chọn thay thế: C có thể yêu cầu khác lịch ghé nhưng cùng tập điểm cũng được coi là phương án khác, hoặc đổi trọng số/tổng thời gian tính.
+Alternatives: C may count different visit schedules with the same places as distinct alternatives, or change ranking weights/computation time.
 
-## Q9: Tài khoản và lịch sử
+## Q9: Accounts and history
 
-Phương án A:
+Option A:
 
-- Đăng ký bằng email và mật khẩu, đăng nhập/đăng xuất; chưa có OAuth, xác minh email hoặc khôi phục mật khẩu qua email trong bản đầu. UI công bố giới hạn khôi phục. Mật khẩu băm bằng thư viện chuẩn, không tự viết thuật toán.
-- Phiên người dùng riêng với phiên admin, token ngẫu nhiên lưu dạng băm phía server, cookie HttpOnly/SameSite và Secure trên HTTPS; hết hạn tuyệt đối sau 7 ngày, đăng xuất thu hồi phía server. Bảo vệ thao tác ghi theo cùng origin/CSRF. Không đưa token vào localStorage hoặc chuyến.
-- Giới hạn đăng nhập theo IP và tài khoản: tối đa 5 lần thất bại trong 15 phút; đăng ký tối đa 5 lần/IP/giờ. Bộ đếm dùng kho dùng chung, không chỉ bộ nhớ mỗi worker. Kho xác thực/giới hạn lỗi thì từ chối đăng nhập mới với thông báo thử lại.
-- Chuyến cũ giữ nguyên owner NULL, không tự nhận về tài khoản nào. API lịch sử riêng tư chỉ trả chuyến của user đã đăng nhập; truy cập chi tiết chuyến cũ theo UUID không tiếp tục là đường công khai. Khách vẫn lập kế hoạch nhưng lưu vào lịch sử cần đăng nhập và thao tác lưu rõ ràng.
-- Bản lưu có tên, input lập lịch và snapshot đầy đủ kết quả/nguồn/giá. Mở lại chỉ đọc snapshot; lập lại dùng dữ liệu hiện tại tạo kết quả mới, chưa ghi đè nguồn và chưa tự lưu. Điểm không còn hợp lệ được báo rõ để người dùng xử lý.
-- Tìm tên chuyến và tên điểm không phân biệt hoa thường/dấu tiếng Việt; ngày lọc theo ngày tạo tại Asia/Ho_Chi_Minh, bao gồm hai đầu. Phân trang cursor 20 bản ghi, tối đa 50, thứ tự created_at giảm dần rồi ID giảm dần.
-- Hỗ trợ đổi tên và lưu trữ/khôi phục, chưa xóa vĩnh viễn trong bản đầu. Lưu trữ thu hồi link chia sẻ; khôi phục không phục hồi token cũ. Không thể hiện lịch sử lập kế hoạch là chuyến đã đi.
+- Support email/password registration and login/logout. The initial version excludes OAuth, email verification, and email-based password recovery. Disclose the recovery limitation in the UI. Hash passwords using an established library rather than a custom algorithm.
+- Keep user sessions separate from admin sessions. Store random tokens as server-side hashes; cookies use `HttpOnly`/`SameSite` and `Secure` on HTTPS. Sessions expire absolutely after 7 days; logout revokes them server-side. Protect writes with same-origin/CSRF checks. Never put tokens in `localStorage` or trip records.
+- Limit login by IP and account to 5 failures in 15 minutes, and registration to 5 attempts/IP/hour. Use a shared counter store rather than per-worker memory. If authentication/rate-limit storage fails, reject new logins with a retry message.
+- Legacy trips retain NULL ownership and are not automatically claimed by any account. Private history APIs return only the signed-in user's trips. A legacy trip UUID no longer provides public detail access. Guests may plan trips, but saving history requires login and an explicit save action.
+- Saved records include a name, planning inputs, and a full result/source/price snapshot. Reopening reads the snapshot; replanning uses current data to create a new result without overwriting or automatically saving the source. Clearly identify invalid places for the user to resolve.
+- Match trip/place names without case or Vietnamese-accent sensitivity. Filter creation dates in Asia/Ho_Chi_Minh inclusively. Cursor pagination defaults to 20 records and caps at 50, ordered by descending `created_at`, then descending ID.
+- Support renaming and archive/restore, without permanent deletion in the initial release. Archival revokes shared links; restoration does not restore old tokens. Do not present planning history as proof of completed travel.
 
-Lựa chọn thay thế: C có thể yêu cầu đăng ký do admin cấp, hoặc xác minh/khôi phục email ngay; cần chốt dịch vụ email trước khi triển khai phần đó.
+Alternatives: C may require administrator-provisioned accounts or immediate email verification/recovery; decide the email service before implementing those features.
 
-## Q10: Chia sẻ và Google Maps
+## Q10: Sharing and Google Maps
 
-Phương án A:
+Option A:
 
-- Link là snapshot cố định tại lúc chia sẻ, token ngẫu nhiên không đoán được; ai có link đều xem được, không cần đăng nhập. Hết hạn sau 7 ngày. Chủ chuyến xem trạng thái và thu hồi; tạo lại sinh token mới, không khôi phục token đã thu hồi.
-- Không công khai owner/email, raw prompt, input tự do, log, secret hoặc dữ liệu GPS. Mặc định bỏ điểm xuất phát riêng tư, đoạn tuyến và mốc thời gian suy ra vị trí đó; công bố bản xem trước trước khi tạo link. Chỉ công khai các điểm POI được phép cùng lịch/giá/nguồn đã lọc; nếu không đủ điểm để chia sẻ thì yêu cầu chỉnh lựa chọn.
-- Lưu trữ chuyến làm link vô hiệu. Đổi tên hoặc lập lại chuyến không âm thầm cập nhật snapshot cũ. Chưa hỗ trợ sao chép vào tài khoản người nhận hoặc JSON import/export trong bản đầu.
-- Google Maps nhận tọa độ đã xác thực theo thứ tự; dùng giới hạn chặng bảo thủ tương thích trình duyệt mobile và desktop, điểm cuối chặng trước là điểm đầu chặng sau. Giới hạn điểm trung gian và chiều dài URL sẽ kiểm tra lại bằng tài liệu chính thức khi triển khai. Chỉ xuất driving của bản đầu; ghi rõ Google tự tính lại tuyến và thời gian.
-- Clipboard/Web Share thất bại hoặc không có thì hiển thị link có thể chọn/sao chép thủ công; chỉ báo thành công khi API thành công.
+- A shared link is a fixed snapshot at creation, with an unguessable random token. Anyone with the link can view it without login. It expires after 7 days. Owners can inspect status and revoke it. Re-creation generates a new token rather than restoring a revoked token.
+- Do not expose owner/email, raw prompts, free-form inputs, logs, secrets, or GPS data. Omit private origins, route segments, and timestamps that reveal them by default. Show the public preview before creating a link. Publish only allowed POIs and filtered schedule/price/source fields; ask users to revise selections if too few places remain.
+- Archival invalidates links. Renaming/replanning never silently updates an old snapshot. Copying into recipient accounts and JSON import/export are excluded from the initial release.
+- Google Maps receives verified coordinates in order. Use conservative segment limits compatible with mobile and desktop browsers, with each segment's end repeated as the next segment's start. Verify waypoint and URL-length limits against official documentation during implementation. The initial release exports driving routes only and explains that Google recalculates routes and travel times.
+- If Clipboard/Web Share fails or is unavailable, display a selectable link for manual copying. Report success only after the API succeeds.
 
-Lựa chọn thay thế: C có thể chọn chia sẻ cập nhật theo chuyến hoặc yêu cầu đăng nhập để xem; các lựa chọn này thay đổi chính sách quyền và snapshot.
+Alternatives: C may choose live-updating shared trips or require viewer login; these change access and snapshot policies.
 
-## Q11: GPS ở foreground
+## Q11: Foreground GPS
 
-Phương án A:
+Option A:
 
-- Nút bật/tắt theo dõi tách khỏi lấy GPS một lần để chọn điểm đầu. Mặc định không tự theo tâm; nút về vị trí hiện tại thực hiện một lần, không giành lại tâm sau pan/zoom.
-- Hiển thị timestamp/accuracy; vị trí quá 30 giây là cũ, accuracy lớn hơn 100 m là kém chính xác. Có thể hiển thị marker với cảnh báo nhưng không âm thầm dùng làm điểm đầu mới.
-- Một watcher duy nhất, high accuracy chỉ khi bật và tab hiển thị, timeout 10 giây và maximumAge 5 giây. Tab ẩn dừng watcher và báo tạm dừng; hiện lại chỉ khởi động nếu chế độ vẫn bật. Từ chối quyền dừng theo dõi, cho thử lại chủ động. Timeout/mất tín hiệu giữ điểm cuối với nhãn cũ.
-- Tắt/unmount hủy watcher và vô hiệu callback cũ. Không lưu vệt, gửi tọa độ live lên server, suy luận đến điểm hoặc tự lập lại tuyến.
-- Bổ sung Vitest và React Testing Library cho hook/lifecycle; kiểm tra GPS thật trên HTTPS được ghi riêng, không coi stub là kiểm chứng thiết bị thật.
+- Separate tracking controls from one-shot GPS used for selecting the start. Do not follow the map center automatically by default. Recenter once on explicit action without overriding subsequent pan/zoom.
+- Display timestamp/accuracy. Fixes older than 30 seconds are stale; accuracy above 100 m is poor. A marker may remain with a warning, but must not silently become a new starting point.
+- Use one watcher, high accuracy only while enabled and the tab is visible, a 10-second timeout, and a 5-second maximum cached age. Hiding the tab stops the watcher and shows paused status; visibility resumes tracking only if still enabled. Permission denial stops tracking and allows explicit retry. Timeouts/signal loss retain the last point with a stale label.
+- Disabling/unmounting cancels the watcher and invalidates old callbacks. Do not store trails, send live coordinates to the server, infer arrivals, or automatically replan routes.
+- Add Vitest and React Testing Library checks for the React hook and lifecycle. Record real-device HTTPS GPS verification separately; stubs do not verify hardware behavior.
 
-Lựa chọn thay thế: C có thể yêu cầu chế độ theo tâm liên tục riêng hoặc thay ngưỡng, nhưng không mở rộng sang GPS nền trong task này.
+Alternatives: C may request a separate continuous-follow mode or different thresholds, without extending this task to background GPS.
 
-## Q12: Cấu hình AI, secret và quota
+## Q12: AI configuration, secrets, and quotas
 
-Phương án A:
+Option A:
 
-- Giữ quy định key trong `.env`/host environment và `api_key_env`. UI admin ghi/thay/xóa key có chủ đích vào một file dotenv riêng trên volume bền vững, backend có quyền đọc/ghi, không nằm trong web root hoặc source tree. Không ghi đè `.env` gốc của dự án. Host env vẫn là đường khởi tạo/khôi phục; file quản lý chỉ override sau khi kích hoạt rõ ràng.
-- Đây là secret dạng plaintext được bảo vệ bằng quyền filesystem và volume; không tuyên bố mã hóa ứng dụng. Backup chỉ do operator thực hiện vào kho mã hóa; rotation ghi file nguyên tử, khóa cập nhật và revision. File không được đưa vào Git, log, trace hoặc response. Ô trống giữ key, thay/xóa là thao tác riêng.
-- Metadata provider/model/thứ tự/bật tắt lưu DB có revision; admin lưu nháp và kích hoạt nguyên tử. Phiên bản đang phục vụ tiếp tục dùng nếu nháp lỗi. Mỗi request giữ một snapshot provider/key nhất quán; cập nhật có hiệu lực cho request mới và đồng bộ giữa worker qua revision lưu bền vững.
-- Chỉ cho phép endpoint HTTPS trong danh sách operator cấu hình sẵn của các provider có adapter đã hỗ trợ; UI không nhận URL tùy ý, không theo redirect sang host khác. Kiểm tra khả năng tương thích adapter thay vì coi mọi API là OpenAI-compatible.
-- Toàn chuỗi tối đa 15 giây, tối đa 6 HTTP attempts, timeout mỗi attempt tối đa 8 giây và tối đa một retry/provider. Test kết nối gọi nhỏ qua cùng client/adapter, có nút báo có thể tính phí và thao tác chủ động, tối đa 3 lần/admin/phút.
-- Quota bản đầu tính số request phân tích AI: mặc định 50/user/ngày và 1.000/toàn hệ thống/ngày theo Asia/Ho_Chi_Minh, operator cấu hình được. Mỗi request được giữ chỗ quota nguyên tử trước khi gọi provider, kể cả request sau đó thất bại. Retry/fallback nằm trong request đó và có bộ đếm attempt riêng. Khách chưa đăng nhập chỉ dùng luồng thủ công khi bật quota theo user.
-- Quota bắt buộc lưu bền vững trong Postgres; Redis chỉ tối ưu, hỏng Redis không bỏ quota. Không kiểm tra/giữ quota được thì không gọi AI; luồng tìm điểm và routing thủ công vẫn hoạt động. Hiển thị số request/attempt và token khi provider có trả; không gọi đó là trần chi phí tiền hoặc giá chắc chắn.
-- Compose/EC2/CloudFormation giữ nguyên mô hình triển khai, chỉ thêm mount/cấu hình cần thiết; không thêm gateway hoặc dịch vụ lưu secret bên ngoài.
+- Preserve the rule that keys reside in `.env`/host environment variables and are referenced through `api_key_env`. The admin UI explicitly writes/replaces/deletes keys in a separate dotenv file on a persistent volume, readable/writable by the backend and outside the web root/source tree. Never overwrite the project's original `.env`. Host environment variables remain the bootstrap/recovery path; the managed file overrides them only after explicit activation.
+- These are plaintext secrets protected by filesystem permissions and volumes; do not claim application-level encryption. Only operators back them up to encrypted storage. Rotation uses atomic writes, update locking, and revisions. Never commit files or expose secrets in logs, traces, or responses. An empty input retains the key; replacing/deleting is a separate action.
+- Store provider/model/order/enabled metadata in the database with revisions. Administrators save drafts and activate atomically. Keep the active version serving when a draft is invalid. Each request retains a consistent provider/key snapshot; changes apply to new requests and synchronize across workers through durable revisions.
+- Allow only HTTPS endpoints in the operator-configured allowlist for providers with supported adapters. The UI accepts no arbitrary URLs and follows no redirects to other hosts. Check adapter compatibility rather than assuming every API is OpenAI-compatible.
+- Limit the whole chain to 15 seconds, 6 HTTP attempts, at most 8 seconds per attempt, and one retry per provider. Connection tests make a small call through the same client/adapter, warn that charges may apply, require explicit action, and allow at most 3 tests/admin/minute.
+- Initial quotas count AI parsing requests: defaults are 50/user/day and 1,000/system/day in Asia/Ho_Chi_Minh, configurable by operators. Reserve quota atomically before calling a provider, including requests that later fail. Retries/fallbacks belong to the same request and have a separate attempt counter. Unauthenticated guests use manual planning only when per-user quotas are enabled.
+- Persist mandatory quotas in Postgres. Redis is an optimization; its failure must not bypass quotas. If quota cannot be checked/reserved, do not call AI; manual place search and routing remain available. Display request/attempt counts and tokens when providers return them, without describing them as a monetary cap or guaranteed price.
+- Keep the Compose/EC2/CloudFormation deployment model, adding only required mounts/configuration. Do not add another gateway or external secret-storage service.
 
-Lựa chọn thay thế cho Q12: có thể chọn DB mã hóa bằng khóa chủ trong host env hoặc AWS Secrets Manager. Cần người dùng chọn rõ và sửa quy định `.env` tương ứng trước khi triển khai; không coi hai cơ chế đó là đã duyệt.
+Alternatives for Q12: use a database encrypted with a master key in the host environment or AWS Secrets Manager. These require an explicit user choice and an update to the `.env` rule before implementation; neither is approved by default.
 
-## Điều kiện tiếp tục
+## Conditions for proceeding
 
-Sau khi người dùng trả lời, ghi lại nguyên văn lựa chọn và những thay đổi, cập nhật nghiệp vụ, rồi triển khai lần lượt TASK-07 đến TASK-12. Không đánh dấu Complete trước khi qua automated gates và review theo task-runner. Migration/test ghi dữ liệu phải dùng database kiểm thử, không dùng kho địa điểm local hiện tại làm database thử nghiệm.
+After the user responds, record the exact choices and changes, update business rules, and implement TASK-07 through TASK-12 in sequence. Do not mark work complete before passing automated gates and review under `task-runner`. Migrations/tests that write data must use a test database rather than the existing local place database.
 
-## Kiểm tra nền đã thực hiện
+## Baseline checks already performed
 
-- `app/backend/.venv/Scripts/python.exe -m ruff check app/backend`: đạt.
-- Trong `app/backend`, `.venv/Scripts/python.exe -m pytest tests/test_prompt_parser.py tests/test_routing_fallback.py -q`: 31 test đạt; các lời gọi provider/routing được stub trong bộ test này.
-- `npm --prefix app/frontend run typecheck`: đạt.
-- `npm --prefix app/frontend run build`: đạt; có cảnh báo bundle lớn hơn 500 kB.
-- Python hệ thống thiếu pytest và Ruff; đã dùng virtualenv sẵn có của backend, không cài thêm dependency.
-- Chưa chạy toàn bộ integration test, migration, Bruno hoặc kiểm tra thiết bị thật. Các kết quả trên chỉ phản ánh nền trước triển khai, không phải nghiệm thu TASK-07 đến TASK-12.
+- `app/backend/.venv/Scripts/python.exe -m ruff check app/backend`: passed.
+- From `app/backend`, `.venv/Scripts/python.exe -m pytest tests/test_prompt_parser.py tests/test_routing_fallback.py -q`: 31 tests passed; provider/routing calls were stubbed in this suite.
+- `npm --prefix app/frontend run typecheck`: passed.
+- `npm --prefix app/frontend run build`: passed, with a bundle-size warning above 500 kB.
+- System Python lacked pytest and Ruff; the existing backend virtual environment was used without installing new dependencies.
+- The full integration suite, migrations, Bruno, and real-device checks were not run. These results describe the pre-implementation baseline, not acceptance of TASK-07 through TASK-12.

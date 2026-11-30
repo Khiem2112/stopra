@@ -8,12 +8,14 @@ Instead of typing each address one by one into a map, manually figuring out whic
 
 > "Xuất phát từ 79 Tạ Hiện Cát Lái, ghé mua cà phê gần Nhà thờ Đức Bà, giao hàng ở 120 Nguyễn Huệ và 45 Võ Văn Tần, cuối cùng về Landmark 81."
 
+In English: "Start at 79 Tạ Hiện in Cát Lái, stop for coffee near Notre-Dame Cathedral, deliver to 120 Nguyễn Huệ and 45 Võ Văn Tần, then finish at Landmark 81."
+
 Stopra understands the request, resolves every stop to real map coordinates, calculates the fastest visiting order along actual streets, and renders the full route and stop sequence on a mobile-friendly map.
 
 ## Problem We Solve
 
 1. **Multi-stop planning is tedious on standard map apps**: Standard consumer maps let users add multiple stops, but they keep the exact order typed by the user instead of finding the shortest visiting sequence.
-2. **Vietnamese location input is messy and contextual**: Real users write abbreviations (`q1`, `q2`, `hcm`), omit diacritics, or ask for a category near a landmark (`quán cà phê gần chợ Bến Thành`) rather than exact street addresses.
+2. **Vietnamese location input is messy and contextual**: Real users write abbreviations (`q1`, `q2`, `hcm`), omit diacritics, or ask for a category near a landmark (`quán cà phê gần chợ Bến Thành`, meaning a café near Ben Thanh Market) rather than exact street addresses.
 3. **LLMs alone cannot plan real routes**: Asking an AI chatbot to order stops causes hallucinated coordinates, wrong distances, and ignorance of one-way streets or river crossings.
 
 ## How Stopra Combines AI and Map Services Properly
