@@ -49,6 +49,7 @@ class RedisCacheClient:
                 decode_responses=True,
                 socket_connect_timeout=socket_connect_timeout,
                 socket_timeout=socket_timeout,
+                health_check_interval=30,
                 retry_on_timeout=False,
             )
         )

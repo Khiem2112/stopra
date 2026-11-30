@@ -34,6 +34,7 @@ data/osrm/*.osrm*
 data/overture/
 data/backups/
 data/testing/
+!/testing/fixtures/ci/**
 
 # Local QA scripts
 /script/qa/

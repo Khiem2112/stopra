@@ -1,34 +1,30 @@
 # AWS CloudFormation Infrastructure
 
-This directory contains the AWS CloudFormation template that provisions Stopra's single-node AWS runtime (`stopra-stack.yaml`).
+[`template.yaml`](template.yaml) creates a dedicated VPC and public subnet, an Amazon Linux 2023 x86_64 EC2 instance, two ECR repositories and an encrypted EBS data volume. The root volume is disposable and the data volume mounts at `/srv/stopra-data`. CloudFormation snapshots that data volume on deletion or replacement.
 
-## Provisioned Resources
+The default Security Group has no inbound access. Systems Manager handles administration and Cloudflare Tunnel provides HTTPS. `ExposeHttpIngress=true` enables inbound port 80 and maps it to the gateway, which speaks HTTP. IMDSv2 is required and its hop limit is `1`.
 
-- **IAM Role and Instance Profile**: Grants the EC2 host AWS Systems Manager (`AmazonSSMManagedInstanceCore`) for keyless administration without opening SSH port 22, plus optional `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` permissions (unused if Stopra calls external LLM APIs such as Gemini, OpenAI, or Claude via environment API keys).
-- **EC2 Compute Host**: Runs Docker and Docker Compose v2 on Amazon Linux 2023 (defaults to `t3.medium` with 4 GiB RAM to keep PostGIS indexes and the Ho Chi Minh City OSRM graph resident in memory).
-- **Persistent Encrypted EBS Volume** is attached to the host with `DeletionPolicy: Snapshot`. Follow the [deployment runbook](../../docs/DEPLOYMENT.md#cấp-ec2-và-mount-ổ-dữ-liệu) to mount it at `/srv/stopra-data` and configure Compose to store PostgreSQL/PostGIS data and OSRM artifacts there.
-- **Security Group**: Defaults to zero inbound ports when paired with Cloudflare Tunnel (`cloudflared`) and AWS SSM. Set `ExposeHttpIngress=true` only if routing traffic directly via Cloudflare DNS proxy to port 80/443.
-- **ECR repositories** retain release images under immutable commit SHA tags. The EC2 role can pull from both repositories. Set `GitHubRepository=OWNER/REPO` to enable a separate OIDC role that can publish from `main`. Follow the [deployment runbook](../../docs/DEPLOYMENT.md) to configure the GitHub variables.
+## Inputs
 
-## Validation and Deployment
+- `EnvironmentName` names stack resources and selects the runtime hierarchy `/stopra/<environment>/`.
+- `VpcCidr` defaults to `10.42.0.0/16`. `PublicSubnetCidr` must be a subnet of that range and defaults to `10.42.1.0/24`.
+- `InstanceType` defaults to `c7i-flex.large`. `LatestAmiId` selects an x86_64 Amazon Linux 2023 AMI and `DataVolumeSizeGiB` defaults to `30`.
+- `ExposeHttpIngress` defaults to `false` for Cloudflare Tunnel.
+- `GitHubRepository` enables GitHub OIDC roles for `OWNER/REPO`. The account needs the GitHub OIDC provider. Publishing trusts `main` and deployment trusts Environment `production`, which should restrict deploys to `main`.
+- `MapArtifactBucketName` selects the existing private bucket for the host bundle, map artifacts and database backups. `MapArtifactPrefix` defaults to `bootstrap/hcmc-current`.
+- `HostBundleSha256` pins `host-bundles/<sha256>.tar.gz` in the same bucket. The instance role can read that exact bundle and the map prefix, and write under `backups/postgres/`.
+- `RuntimeParameterKmsKeyArn` optionally selects a customer-managed key for runtime SSM `SecureString` values. Grant the instance role decrypt access in its key policy.
+- `EnableBedrockInvocation` defaults to `false`. Enabling it grants the host IAM invocation on `BedrockFoundationModelArn` and `BedrockInferenceProfileArn`. The Docker runtime uses the configured provider API keys.
 
-Validate template syntax locally with AWS CLI:
+## Validate and deploy
+
+Publish the host bundle and initial map artifacts with `script/local/publish_map_artifacts.ps1`. The publisher prints the stack deploy command with the bundle checksum. To check the template and build the host bundle locally, run these commands from the repository root.
 
 ```powershell
-aws cloudformation validate-template --template-body file://infra/cloudformation/stopra-stack.yaml
+sam validate --lint --template-file infra/cloudformation/template.yaml --region ap-southeast-1
+python infra/cloudformation/build_host_bundle.py "$env:TEMP/stopra-host.tar.gz"
 ```
 
-Deploy the stack into an existing VPC and subnet:
+On a new EC2 instance, `cfn-init` downloads the pinned host bundle from S3 and verifies its checksum before installation. `stopra-bootstrap.sh` then mounts EBS, synchronizes map artifacts and enables Docker and the backup timer. To apply a new bundle on an existing host, publish with `-Artifacts Host`, update the stack and run `sudo /usr/local/sbin/stopra-refresh-host.sh` in Session Manager. Changes to the bind-mounted gateway config require recreating the gateway during maintenance. See the [deployment runbook](../../docs/DEPLOYMENT.md).
 
-```powershell
-aws cloudformation deploy `
-  --stack-name stopra-dev `
-  --template-file infra/cloudformation/stopra-stack.yaml `
-  --capabilities CAPABILITY_NAMED_IAM `
-  --parameter-overrides `
-    EnvironmentName=dev `
-    VpcId=vpc-xxxxxxxx `
-    SubnetId=subnet-xxxxxxxx `
-    InstanceType=t3.medium `
-    ExposeHttpIngress=false
-```
+`EcrRepositoryPrefix`, `EcrPublishRoleArn`, `DeployRoleArn`, `DeployDocumentName` and `InstanceId` provide the values used by GitHub Actions. ECR uses immutable SHA tags with a lifecycle limit of 30 images per repository. The deploy role can only invoke the stack's `stopra-<environment>-deploy` document on the tagged stack host. It receives one `ReleaseSha` parameter, a full 40-character lowercase Git SHA. ENV_VAR interpolation requires SSM Agent 3.3.2746.0 or newer.
