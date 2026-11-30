@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.dependencies import get_client_ip
 from app.clients.redis_client import RedisCacheClient
 from app.core.admin_auth import (
     ADMIN_SESSION_COOKIE_NAME,
@@ -69,17 +70,6 @@ def require_admin_session(request: Request) -> AdminSessionPayload:
     return verify_admin_session_token(token)
 
 
-def _get_client_ip(request: Request) -> str:
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        first_hop = forwarded_for.split(",")[0].strip()
-        if first_hop:
-            return first_hop
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
-
-
 def _get_request_id(request: Request) -> str:
     return str(getattr(request.state, "request_id", "unknown"))
 
@@ -109,7 +99,7 @@ async def admin_login(
     """Authenticate an administrator and issue an HttpOnly signed session cookie."""
     redis_client = await _get_redis_client(request)
     if redis_client is not None:
-        client_ip = _get_client_ip(request)
+        client_ip = get_client_ip(request)
         request_id = _get_request_id(request)
         rate_key = f"ratelimit:v1:admin_login:{client_ip}"
         count = await redis_client.increment_with_expiry(

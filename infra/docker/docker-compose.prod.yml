@@ -3,11 +3,76 @@ x-stopra-service: &stopra-service
   logging:
     driver: local
 
+x-backend-environment: &backend-environment
+  APP_ENV: ${APP_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+  TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-127.0.0.1,::1,172.30.14.2}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-stopra}:${POSTGRES_PASSWORD_URLENCODED:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}}@postgres:5432/${POSTGRES_DB:-stopra}
+  REDIS_URL: redis://redis:6379/0
+  OSRM_BASE_URL: http://osrm:5000
+  OSRM_TIMEOUT_SECONDS: ${OSRM_TIMEOUT_SECONDS:-3.0}
+  LLM_TOTAL_TIMEOUT_SECONDS: ${LLM_TOTAL_TIMEOUT_SECONDS:-15.0}
+  BEDROCK_API_KEY: ${BEDROCK_API_KEY:-}
+  AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+  BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.anthropic.claude-haiku-4-5-20251001-v1:0}
+  BEDROCK_BASE_URL: ${BEDROCK_BASE_URL:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+  ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+  ELEVENLABS_STT_MODEL: ${ELEVENLABS_STT_MODEL:-scribe_v2}
+  ELEVENLABS_TTS_MODEL: ${ELEVENLABS_TTS_MODEL:-eleven_flash_v2_5}
+  ELEVENLABS_TIMEOUT_SECONDS: ${ELEVENLABS_TIMEOUT_SECONDS:-15.0}
+  VOICE_MAX_AUDIO_BYTES: ${VOICE_MAX_AUDIO_BYTES:-5242880}
+  VOICE_MAX_TTS_CHARS: ${VOICE_MAX_TTS_CHARS:-250}
+  VOICE_RATE_LIMIT_REQUESTS: ${VOICE_RATE_LIMIT_REQUESTS:-6}
+  VOICE_TTS_CACHE_TTL_SECONDS: ${VOICE_TTS_CACHE_TTL_SECONDS:-300}
+  FORWARDED_ALLOW_IPS: 127.0.0.1,172.30.14.2
+  ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+  ADMIN_SESSION_TTL_SECONDS: ${ADMIN_SESSION_TTL_SECONDS:-28800}
+
+x-backend-base: &backend-base
+  <<: *stopra-service
+  environment:
+    <<: *backend-environment
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/live', timeout=2)"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+  networks:
+    default: {}
+    ingress: {}
+
+x-frontend-base: &frontend-base
+  <<: *stopra-service
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/ >/dev/null || exit 1"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+  networks:
+    ingress: {}
+
 services:
   postgres:
     <<: *stopra-service
-    ports: !reset []
+    image: postgis/postgis:15-3.5-alpine
+    container_name: stopra-postgres
     environment:
+      POSTGRES_DB: ${POSTGRES_DB:-stopra}
+      POSTGRES_USER: ${POSTGRES_USER:-stopra}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - type: bind
@@ -16,16 +81,30 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER:-stopra}\" -d \"$${POSTGRES_DB:-stopra}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      default: {}
 
   redis:
     <<: *stopra-service
-    ports: !reset []
+    image: redis:7-alpine
+    container_name: stopra-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      default: {}
 
   osrm:
     <<: *stopra-service
-    image: ${OSRM_IMAGE:?Set the image digest tested with the graph}
-    ports: !reset []
+    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:v26.11.0-debian}
+    container_name: stopra-osrm
+    command: osrm-routed --algorithm mld /data/hcmc.osrm
     volumes:
       - type: bind
         source: ${OSRM_GRAPH_DIR:?Set the graph directory on EBS}
@@ -33,20 +112,91 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/5000 && printf \"GET /nearest/v1/driving/106.6980,10.7725 HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"\\\"code\\\":\\\"Ok\\\"\" <&3'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      default: {}
 
-  backend:
+  gateway:
     <<: *stopra-service
-    build: !reset null
-    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/backend:${STOPRA_RELEASE:?Set the release SHA}
-    ports: !reset []
-
-  frontend:
-    <<: *stopra-service
-    build: !reset null
-    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/frontend:${STOPRA_RELEASE:?Set the release SHA}
-    ports: !reset []
+    image: nginx:1.27-alpine
+    container_name: stopra-gateway
+    volumes:
+      - type: bind
+        source: ./nginx/gateway.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+      - type: bind
+        source: ${STOPRA_UPSTREAM_DIR:-./nginx/upstream}
+        target: /etc/nginx/upstream
+        read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/_gateway/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      ingress:
+        ipv4_address: 172.30.14.2
 
   cloudflared:
     <<: *stopra-service
+    image: cloudflare/cloudflared:2026.11.2
+    container_name: stopra-cloudflared
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 run
     environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set the tunnel token}
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      ingress:
+        ipv4_address: 172.30.14.3
+
+  backend-blue:
+    <<: *backend-base
+    profiles:
+      - blue
+    container_name: stopra-backend-blue
+    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/backend:${STOPRA_BLUE_RELEASE:-${STOPRA_RELEASE:?Set the release SHA}}
+
+  frontend-blue:
+    <<: *frontend-base
+    profiles:
+      - blue
+    container_name: stopra-frontend-blue
+    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/frontend:${STOPRA_BLUE_RELEASE:-${STOPRA_RELEASE:?Set the release SHA}}
+    depends_on:
+      backend-blue:
+        condition: service_healthy
+
+  backend-green:
+    <<: *backend-base
+    profiles:
+      - green
+    container_name: stopra-backend-green
+    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/backend:${STOPRA_GREEN_RELEASE:-${STOPRA_RELEASE:?Set the release SHA}}
+
+  frontend-green:
+    <<: *frontend-base
+    profiles:
+      - green
+    container_name: stopra-frontend-green
+    image: ${STOPRA_ECR_REGISTRY:?Set STOPRA_ECR_REGISTRY}/${STOPRA_ECR_REPOSITORY_PREFIX:?Set STOPRA_ECR_REPOSITORY_PREFIX}/frontend:${STOPRA_GREEN_RELEASE:-${STOPRA_RELEASE:?Set the release SHA}}
+    depends_on:
+      backend-green:
+        condition: service_healthy
+
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.30.14.0/28
+          gateway: 172.30.14.1
+          ip_range: 172.30.14.8/29

@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Stopra PostgreSQL to S3
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+RequiresMountsFor=/srv/stopra-data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stopra-backup-db.sh
+UMask=0077

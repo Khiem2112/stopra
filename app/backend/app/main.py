@@ -13,16 +13,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1.router import api_v1_router, get_client_ip, get_request_id
+from app.api.v1.dependencies import get_client_ip, get_request_id
+from app.api.v1.router import api_v1_router
 from app.clients.llm_client import LLMClient
 from app.clients.osrm_client import OSRMClient
 from app.clients.redis_client import RedisCacheClient
 from app.core.admin_auth import AdminAuthError
 from app.core.config import settings
-from app.core.database import close_database_engine, engine
+from app.core.database import close_database_engine
 from app.core.logging import configure_logging
 from app.core.metrics import MetricsRegistry
-from app.repositories.agent_log_repository import ensure_agent_logs_schema
 
 logger = structlog.get_logger(__name__)
 
@@ -40,7 +40,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     redis_client = RedisCacheClient()
     application.state.redis_client = redis_client
-    await ensure_agent_logs_schema(engine)
 
     logger.info("backend_startup_complete", environment=settings.app_env)
     try:

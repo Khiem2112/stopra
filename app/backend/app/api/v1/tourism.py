@@ -12,11 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.admin_logs import (
-    _get_client_ip,
     _get_redis_client,
     _is_https_request,
     require_admin_session,
 )
+from app.api.v1.dependencies import get_client_ip
 from app.clients.osrm_client import OSRMClient
 from app.core.admin_auth import AdminSessionPayload
 from app.core.database import get_db_session
@@ -90,7 +90,7 @@ async def register(payload: AccountCredentials, session: Session,
                    request: Request, response: Response) -> dict[str, Any]:
     cache = await _get_redis_client(request)
     count = await cache.increment_with_expiry(
-        f"ratelimit:v1:registration:{_get_client_ip(request)}", 3600,
+        f"ratelimit:v1:registration:{get_client_ip(request)}", 3600,
     ) if cache else None
     if count is None:
         raise HTTPException(503, "Chưa kiểm tra được giới hạn đăng ký. Vui lòng thử lại.")

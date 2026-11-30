@@ -14,6 +14,7 @@ from sqlalchemy.engine import make_url
 
 from app.api.v1.tourism import get_tourism_routing
 from app.clients.osrm_client import OSRMClient
+from app.clients.redis_client import RedisCacheClient
 from app.core.admin_auth import issue_admin_session_token
 from app.core.config import settings
 from app.core.database import async_session_factory, close_database_engine
@@ -75,11 +76,25 @@ async def _seed_places() -> list[int]:
     return ids
 
 
+async def _clear_registration_rate_limit() -> None:
+    redis_client = RedisCacheClient(settings.redis_url)
+    try:
+        keys = [
+            key
+            async for key in redis_client._client.scan_iter(match="ratelimit:v1:registration:*")
+        ]
+        if keys:
+            await redis_client._client.delete(*keys)
+    finally:
+        await redis_client.close()
+
+
 @pytest.fixture
 def feature_client(monkeypatch: pytest.MonkeyPatch):
     if not (make_url(settings.database_url).database or "").startswith("stopra_test_"):
         pytest.skip("Use script/qa/test_tasks_07_11.py to isolate feature integration writes")
     ids = asyncio.run(_seed_places())
+    asyncio.run(_clear_registration_rate_limit())
     monkeypatch.setattr(settings, "admin_username", "tourism-admin")
     monkeypatch.setattr(settings, "admin_password", "test-admin-password")
     monkeypatch.setattr(settings, "admin_session_secret", "tourism-test-session-signing-secret")
@@ -90,7 +105,6 @@ def feature_client(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides[get_tourism_routing] = lambda: routing
     try:
         with TestClient(app) as client:
-            client.headers["X-Forwarded-For"] = f"feature-test-{uuid4().hex}"
             for place_id in ids:
                 response = client.put(f"/api/v1/admin/tourism/{place_id}", headers=headers,
                                       json={"expected_revision": 0, "metadata": metadata()})
@@ -102,6 +116,7 @@ def feature_client(monkeypatch: pytest.MonkeyPatch):
     finally:
         app.dependency_overrides.pop(get_tourism_routing, None)
         asyncio.run(transport.aclose())
+        asyncio.run(_clear_registration_rate_limit())
 
 
 def _register(client: TestClient) -> dict:

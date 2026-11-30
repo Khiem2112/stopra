@@ -1,28 +1,35 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   Lean single-node AWS infrastructure for Stopra running Docker Compose
-  (FastAPI, PostGIS, OSRM, Redis, Nginx, optional Cloudflare Tunnel) with
-  SSM management and optional IAM Role permissions for AWS Bedrock.
+  (FastAPI, PostGIS, OSRM, Redis, Nginx, optional Cloudflare Tunnel) in a
+  self-contained VPC and public subnet with SSM management, ECR repositories,
+  and optional IAM Role permissions for AWS Bedrock.
 
 Parameters:
   EnvironmentName:
     Type: String
     Default: dev
     AllowedPattern: "^[a-z0-9-]+$"
+    MaxLength: 40
     Description: Short environment suffix used for resource naming.
 
-  VpcId:
-    Type: AWS::EC2::VPC::Id
-    Description: Existing VPC ID where the Stopra host will be launched.
+  VpcCidr:
+    Type: String
+    Default: 10.42.0.0/16
+    AllowedPattern: "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+    Description: IPv4 CIDR block for the dedicated Stopra VPC.
 
-  SubnetId:
-    Type: AWS::EC2::Subnet::Id
-    Description: Subnet ID inside VpcId with outbound internet access (for Docker images, OSM extracts, Bedrock, and Cloudflare Tunnel).
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.42.1.0/24
+    AllowedPattern: "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+    Description: IPv4 CIDR block for the public subnet inside StopraVpc (must be within VpcCidr).
 
   InstanceType:
     Type: String
-    Default: t3.medium
+    Default: c7i-flex.large
     AllowedValues:
+      - c7i-flex.large
       - t3.medium
       - t3.large
       - t3a.medium
@@ -47,7 +54,13 @@ Parameters:
     AllowedValues:
       - "true"
       - "false"
-    Description: Keep false when using Cloudflare Tunnel (zero inbound ports); set true only if proxying Cloudflare DNS directly to ports 80/443.
+    Description: Keep false for Cloudflare Tunnel. True allows direct HTTP to port 80.
+
+  EnableBedrockInvocation:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Enable host-side Bedrock invocation via the EC2 role.
 
   BedrockFoundationModelArn:
     Type: String
@@ -63,13 +76,94 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$"
-    Description: GitHub owner/repository allowed to publish from main. Requires the GitHub OIDC provider in this AWS account.
+    Description: GitHub owner/repository allowed to publish from main and deploy via the protected production environment.
+
+  MapArtifactBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: Existing private S3 bucket for the EC2 host bundle, map artifacts and database backups.
+
+  MapArtifactPrefix:
+    Type: String
+    Default: bootstrap/hcmc-current
+    MaxLength: 256
+    AllowedPattern: '^(?!(?:host-bundles|backups/postgres)(?:/|$))(?!.*\.\.)(?!.*(?:^|/)\.(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$'
+    Description: S3 key prefix for the map artifact bundle, without a trailing slash.
+
+  HostBundleSha256:
+    Type: String
+    AllowedPattern: '^[0-9a-f]{64}$'
+    Description: SHA256 of the archive published as host-bundles/<sha256>.tar.gz in MapArtifactBucketName.
+
+  RuntimeParameterKmsKeyArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^(arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[a-zA-Z0-9-]+)?$'
+    Description: Optional customer-managed key ARN for runtime SecureString parameters.
 
 Conditions:
   ShouldExposeHttpIngress: !Equals [!Ref ExposeHttpIngress, "true"]
   EnableGitHubPublishing: !Not [!Equals [!Ref GitHubRepository, ""]]
+  AllowBedrockInvocation: !Equals [!Ref EnableBedrockInvocation, "true"]
+  HasRuntimeParameterKmsKey: !Not [!Equals [!Ref RuntimeParameterKmsKeyArn, ""]]
 
 Resources:
+  StopraVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-vpc"
+
+  StopraInternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-igw"
+
+  StopraVpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref StopraVpc
+      InternetGatewayId: !Ref StopraInternetGateway
+
+  StopraPublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref StopraVpc
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-public-subnet"
+
+  StopraPublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref StopraVpc
+      Tags:
+        - Key: Name
+          Value: !Sub "stopra-${EnvironmentName}-public-rt"
+
+  StopraPublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: StopraVpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref StopraPublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref StopraInternetGateway
+
+  StopraPublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref StopraPublicSubnet
+      RouteTableId: !Ref StopraPublicRouteTable
+
   BackendRepository:
     Type: AWS::ECR::Repository
     DeletionPolicy: Retain
@@ -77,6 +171,11 @@ Resources:
     Properties:
       RepositoryName: !Sub "stopra-${EnvironmentName}/backend"
       ImageTagMutability: IMMUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"Retain 30 recent images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
+          "action":{"type":"expire"}}]}
 
   FrontendRepository:
     Type: AWS::ECR::Repository
@@ -85,6 +184,11 @@ Resources:
     Properties:
       RepositoryName: !Sub "stopra-${EnvironmentName}/frontend"
       ImageTagMutability: IMMUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"Retain 30 recent images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
+          "action":{"type":"expire"}}]}
 
   GitHubPublisherRole:
     Type: AWS::IAM::Role
@@ -114,12 +218,81 @@ Resources:
                   - ecr:BatchCheckLayerAvailability
                   - ecr:BatchGetImage
                   - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
                   - ecr:InitiateLayerUpload
                   - ecr:PutImage
                   - ecr:UploadLayerPart
                 Resource:
                   - !GetAtt BackendRepository.Arn
                   - !GetAtt FrontendRepository.Arn
+
+  StopraDeployRelease:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: !Sub "stopra-${EnvironmentName}-deploy"
+      DocumentType: Command
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Deploy a validated Stopra release on its EC2 host.
+        parameters:
+          ReleaseSha:
+            type: String
+            description: Full lowercase Git commit SHA used for both image tags.
+            allowedPattern: '^[0-9a-f]{40}$'
+            interpolationType: ENV_VAR
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            precondition:
+              StringEquals: [platformType, Linux]
+            inputs:
+              timeoutSeconds: '1800'
+              runCommand:
+                - |
+                  set -eu
+                  if [ ! -f /var/lib/stopra/bootstrap-ready ]; then
+                    echo 'Stopra host bootstrap is incomplete. Check the cloud-init log.' >&2
+                    exit 1
+                  fi
+                  if [ -z "${SSM_ReleaseSha:-}" ]; then
+                    echo 'ReleaseSha is missing or the SSM Agent does not support ENV_VAR interpolation.' >&2
+                    exit 1
+                  fi
+                  exec /usr/local/sbin/stopra-deploy.sh "$SSM_ReleaseSha"
+
+  GitHubDeployerRole:
+    Type: AWS::IAM::Role
+    Condition: EnableGitHubPublishing
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepository}:environment:production"
+      Policies:
+        - PolicyName: DeployStopraRelease
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${StopraDeployRelease}"
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${StopraHost}"
+                Condition:
+                  StringEquals:
+                    "ssm:resourceTag/StopraEnvironment": !Ref EnvironmentName
+              - Effect: Allow
+                Action: [ssm:GetCommandInvocation, ssm:ListCommandInvocations]
+                Resource: "*"
 
   StopraInstanceRole:
     Type: AWS::IAM::Role
@@ -132,9 +305,46 @@ Resources:
             Principal:
               Service: ec2.amazonaws.com
             Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       Policies:
+        - PolicyName: ManageStopraHost
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:DescribeAssociation
+                  - ssm:DescribeDocument
+                  - ssm:GetDocument
+                  - ssm:ListAssociations
+                  - ssm:ListInstanceAssociations
+                  - ssm:UpdateAssociationStatus
+                  - ssm:UpdateInstanceAssociationStatus
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: "*"
+        - PolicyName: ReadStopraRuntimeParameters
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParametersByPath
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/stopra/${EnvironmentName}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/stopra/${EnvironmentName}/*"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If
+                  - HasRuntimeParameterKmsKey
+                  - !Ref RuntimeParameterKmsKeyArn
+                  - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "ssm.${AWS::Region}.${AWS::URLSuffix}"
+                  StringLike:
+                    "kms:EncryptionContext:PARAMETER_ARN": !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/stopra/${EnvironmentName}/*"
         - PolicyName: PullStopraImages
           PolicyDocument:
             Version: "2012-10-17"
@@ -150,18 +360,36 @@ Resources:
                 Resource:
                   - !GetAtt BackendRepository.Arn
                   - !GetAtt FrontendRepository.Arn
-        - PolicyName: !Sub "stopra-${EnvironmentName}-bedrock-invoke"
+        - PolicyName: AccessStopraArtifacts
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: AllowBedrockConverseInvocation
-                Effect: Allow
-                Action:
-                  - bedrock:InvokeModel
-                  - bedrock:InvokeModelWithResponseStream
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${MapArtifactBucketName}"
+                Condition:
+                  StringLike:
+                    "s3:prefix": [!Ref MapArtifactPrefix, !Sub "${MapArtifactPrefix}/*"]
+              - Effect: Allow
+                Action: s3:GetObject
                 Resource:
-                  - !Ref BedrockFoundationModelArn
-                  - !Ref BedrockInferenceProfileArn
+                  - !Sub "arn:${AWS::Partition}:s3:::${MapArtifactBucketName}/host-bundles/${HostBundleSha256}.tar.gz"
+                  - !Sub "arn:${AWS::Partition}:s3:::${MapArtifactBucketName}/${MapArtifactPrefix}/*"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${MapArtifactBucketName}/backups/postgres/*"
+        - !If
+          - AllowBedrockInvocation
+          - PolicyName: InvokeStopraBedrockModels
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                  Resource:
+                    - !Ref BedrockFoundationModelArn
+                    - !Ref BedrockInferenceProfileArn
+          - !Ref AWS::NoValue
 
   StopraInstanceProfile:
     Type: AWS::IAM::InstanceProfile
@@ -174,7 +402,7 @@ Resources:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: !Sub "Security group for Stopra ${EnvironmentName} Docker host"
-      VpcId: !Ref VpcId
+      VpcId: !Ref StopraVpc
       SecurityGroupEgress:
         - IpProtocol: "-1"
           CidrIp: 0.0.0.0/0
@@ -192,22 +420,48 @@ Resources:
       ToPort: 80
       CidrIp: 0.0.0.0/0
 
-  StopraHttpsIngress:
-    Type: AWS::EC2::SecurityGroupIngress
-    Condition: ShouldExposeHttpIngress
-    Properties:
-      GroupId: !Ref StopraSecurityGroup
-      IpProtocol: tcp
-      FromPort: 443
-      ToPort: 443
-      CidrIp: 0.0.0.0/0
-
   StopraHost:
     Type: AWS::EC2::Instance
+    DependsOn:
+      - StopraPublicDefaultRoute
+      - StopraPublicSubnetRouteTableAssociation
+    Metadata:
+      AWS::CloudFormation::Init:
+        config:
+          files:
+            /etc/stopra/host.env:
+              owner: root
+              group: root
+              mode: '000600'
+              content: !Sub |
+                STOPRA_STACK_NAME='${AWS::StackName}'
+                STOPRA_ENVIRONMENT='${EnvironmentName}'
+                AWS_REGION='${AWS::Region}'
+                STOPRA_ECR_REGISTRY='${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}'
+                STOPRA_ECR_REPOSITORY_PREFIX='stopra-${EnvironmentName}'
+                MAP_ARTIFACT_BUCKET_NAME='${MapArtifactBucketName}'
+                MAP_ARTIFACT_PREFIX='${MapArtifactPrefix}'
+                STOPRA_DATA_VOLUME_ID='${StopraDataVolume}'
+                STOPRA_EXPOSE_HTTP_INGRESS='${ExposeHttpIngress}'
+          commands:
+            install-host-bundle:
+              command: !Sub |
+                exec /bin/bash <<'STOPRA_INSTALL_BUNDLE'
+                set -euo pipefail
+                umask 077
+                bundle=$(mktemp)
+                trap 'rm -f -- "$bundle"' EXIT
+                aws s3 cp 's3://${MapArtifactBucketName}/host-bundles/${HostBundleSha256}.tar.gz' "$bundle" \
+                  --region '${AWS::Region}' --only-show-errors
+                printf '%s  %s\n' '${HostBundleSha256}' "$bundle" | sha256sum --check
+                tar --unlink-first -xzf "$bundle" -C /
+                install -d -m 0700 /var/lib/stopra
+                printf '%s\n' '${HostBundleSha256}' > /var/lib/stopra/host-bundle.sha256
+                STOPRA_INSTALL_BUNDLE
     Properties:
       ImageId: !Ref LatestAmiId
       InstanceType: !Ref InstanceType
-      SubnetId: !Ref SubnetId
+      SubnetId: !Ref StopraPublicSubnet
       IamInstanceProfile: !Ref StopraInstanceProfile
       SecurityGroupIds:
         - !Ref StopraSecurityGroup
@@ -220,35 +474,28 @@ Resources:
             DeleteOnTermination: true
       MetadataOptions:
         HttpTokens: required
-        HttpPutResponseHopLimit: 2
+        HttpPutResponseHopLimit: 1
       UserData:
-        Fn::Base64: |
+        Fn::Base64: !Sub |
           #!/bin/bash
           set -euo pipefail
-
-          dnf update -y
-          dnf install -y docker git
-
-          systemctl enable --now docker
-          usermod -aG docker ec2-user
-
-          mkdir -p /usr/local/lib/docker/cli-plugins
-          curl -SL "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64" \
-            -o /usr/local/lib/docker/cli-plugins/docker-compose
-          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-
-          mkdir -p /srv/stopra-data
-          chown ec2-user:ec2-user /srv/stopra-data
+          umask 077
+          dnf install -y awscli-2 aws-cfn-bootstrap tar gzip
+          systemctl enable --now amazon-ssm-agent
+          /opt/aws/bin/cfn-init --stack '${AWS::StackName}' --resource StopraHost --region '${AWS::Region}'
+          /usr/local/sbin/stopra-bootstrap.sh
       Tags:
         - Key: Name
           Value: !Sub "stopra-${EnvironmentName}-host"
+        - Key: StopraEnvironment
+          Value: !Ref EnvironmentName
 
   StopraDataVolume:
     Type: AWS::EC2::Volume
     DeletionPolicy: Snapshot
     UpdateReplacePolicy: Snapshot
     Properties:
-      AvailabilityZone: !GetAtt StopraHost.AvailabilityZone
+      AvailabilityZone: !GetAtt StopraPublicSubnet.AvailabilityZone
       Size: !Ref DataVolumeSizeGiB
       VolumeType: gp3
       Encrypted: true
@@ -264,6 +511,14 @@ Resources:
       VolumeId: !Ref StopraDataVolume
 
 Outputs:
+  VpcId:
+    Description: Dedicated VPC ID created for the Stopra stack.
+    Value: !Ref StopraVpc
+
+  SubnetId:
+    Description: Public subnet ID created for the Stopra host.
+    Value: !Ref StopraPublicSubnet
+
   InstanceId:
     Description: EC2 instance ID (connect via AWS SSM Session Manager).
     Value: !Ref StopraHost
@@ -292,7 +547,24 @@ Outputs:
     Description: Repository prefix for STOPRA_ECR_REPOSITORY_PREFIX on GitHub and EC2.
     Value: !Sub "stopra-${EnvironmentName}"
 
+  BackendRepositoryArn:
+    Description: Backend ECR repository ARN for scoping a manually managed GitHub Actions IAM role.
+    Value: !GetAtt BackendRepository.Arn
+
+  FrontendRepositoryArn:
+    Description: Frontend ECR repository ARN for scoping a manually managed GitHub Actions IAM role.
+    Value: !GetAtt FrontendRepository.Arn
+
   EcrPublishRoleArn:
     Condition: EnableGitHubPublishing
     Description: GitHub Actions role ARN for STOPRA_ECR_PUBLISH_ROLE_ARN.
     Value: !GetAtt GitHubPublisherRole.Arn
+
+  DeployDocumentName:
+    Description: Command document name for STOPRA_SSM_DOCUMENT_NAME.
+    Value: !Ref StopraDeployRelease
+
+  DeployRoleArn:
+    Condition: EnableGitHubPublishing
+    Description: GitHub production deployment role ARN for STOPRA_SSM_DEPLOY_ROLE_ARN.
+    Value: !GetAtt GitHubDeployerRole.Arn

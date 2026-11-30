@@ -1,12 +1,11 @@
-# Infrastructure and Deployment Layer
+# Infrastructure and Deployment
 
-This folder centralizes container orchestration, routing engine preprocessing, CI templates, and AWS CloudFormation Infrastructure-as-Code for Stopra:
+Stopra runs Docker Compose on one EC2 host managed by CloudFormation. Cloudflare HTTPS connects to the same-origin Nginx gateway. The application databases and routing services run on private Docker networks.
 
-- `docker/`: Full-stack `docker-compose.yml` (FastAPI, PostGIS, OSRM, Redis, Nginx frontend proxy, and optional `cloudflared` Cloudflare Tunnel) plus Nginx same-origin reverse-proxy configuration (`/` serves the React PWA; `/api/` proxies internally to FastAPI).
-- `osrm/`: Offline preprocessing script (`prepare_osrm.sh`) compiling `hcmc.osm.pbf` into persistent MLD graph artifacts for the OSRM container.
-- `cloudformation/`: AWS CloudFormation template provisioning the single-node EC2 runtime, persistent EBS storage for PostGIS and OSRM data, minimal Security Group, and IAM Instance Profile (SSM administration plus optional Bedrock permissions; external LLM providers such as Gemini, OpenAI, or Claude are called independently via environment API keys).
-- `github-actions/` mirrors the [active workflow](../.github/workflows/ci.yml). It runs CI and publishes application images to ECR after a successful push to `main` when the OIDC role is configured. The [deployment runbook](../docs/DEPLOYMENT.md) covers pulling a selected release on EC2.
+- [`docker/`](docker/) contains the local Compose setup, the production stack with `blue` and `green` release slots, and the Nginx configuration. Production keeps PostgreSQL, Redis, OSRM, the gateway and the Cloudflare connector running during application releases.
+- [`osrm/`](osrm/) contains offline OSRM preprocessing. Build a release graph from the Ho Chi Minh City OSM extract and publish it with a PostgreSQL place-data dump. CloudFormation bootstrap downloads and verifies the artifacts on the EBS volume.
+- [`cloudformation/`](cloudformation/) contains the AWS template, the host bundle builder, and the CloudFormation guide. The EC2 instance uses SSM for administration.
+- [`ec2/`](ec2/) contains the bootstrap, volume mount, artifact sync, deploy, rollback and backup scripts. CloudFormation installs them from the S3 host bundle published by `script/local/publish_map_artifacts.ps1`.
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) defines the active pipeline. CI uses the isolated [Ho Chi Minh City fixtures](../testing/fixtures/ci/) to test the backend and smoke-test the application images. The `main` workflow can publish to ECR and deploy through the stack's SSM Document.
 
-## Deployment Architecture Decision
-
-For a city-scale Ho Chi Minh City deployment, Stopra intentionally standardizes on **Docker Compose on a single AWS EC2 host + AWS CloudFormation + Cloudflare HTTPS subdomain** (via DNS proxy or Cloudflare Tunnel) rather than Kubernetes or Terraform. This eliminates cluster control-plane cost and orchestration complexity while keeping PostGIS, Redis, and OSRM private inside the Docker network and providing zero-CORS HTTPS access for mobile PWA features (GPS geolocation and voice input).
+Follow the [deployment runbook](../docs/DEPLOYMENT.md) to provision a host, configure a GitHub release and operate backups or map updates.

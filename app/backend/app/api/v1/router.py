@@ -12,7 +12,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.admin_logs import admin_router
-from app.api.v1.dependencies import get_metrics_registry, get_redis_client, get_request_id
+from app.api.v1.dependencies import (
+    get_client_ip,
+    get_metrics_registry,
+    get_redis_client,
+    get_request_id,
+)
 from app.api.v1.tourism import feature_router
 from app.api.v1.voice import voice_router
 from app.clients.llm_client import LLMClient, LLMErrorCode, LLMParserError
@@ -26,7 +31,7 @@ from app.repositories.agent_log_repository import AgentLogRepository
 from app.repositories.place_repository import PlaceRepository
 from app.repositories.trip_repository import TripRepository
 from app.schemas.geocoding import CategoryNearbyResult, GeocodeSearchResult
-from app.schemas.health import ComponentStatus, HealthResponse, MetricsResponse
+from app.schemas.health import ComponentStatus, HealthResponse, LivenessResponse, MetricsResponse
 from app.schemas.trip import (
     AddStopToRouteRequest,
     AddStopToRouteResponse,
@@ -47,18 +52,6 @@ _LLM_ERROR_HTTP_STATUS: dict[str, int] = {
     LLMErrorCode.UNAVAILABLE.value: 503,
     LLMErrorCode.CONFIG_ERROR.value: 503,
 }
-
-
-def get_client_ip(request: Request) -> str:
-    """Extract client IP safely, honoring the first X-Forwarded-For hop when present."""
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        first_hop = forwarded_for.split(",")[0].strip()
-        if first_hop:
-            return first_hop
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
 
 
 def get_osrm_client(request: Request) -> OSRMClient:
@@ -114,6 +107,16 @@ async def _enforce_rate_limit(
             headers={"Retry-After": str(settings.rate_limit_window_seconds)},
         )
     return None
+
+
+@api_v1_router.get("/live", response_model=LivenessResponse, tags=["system"])
+async def get_live() -> LivenessResponse:
+    """Return immediate process liveness without probing external dependencies."""
+    return LivenessResponse(
+        status="ok",
+        service="stopra-backend",
+        environment=settings.app_env,
+    )
 
 
 @api_v1_router.get("/health", response_model=HealthResponse, tags=["system"])

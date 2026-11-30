@@ -1,0 +1,62 @@
+name: stopra-ci
+
+services:
+  postgres:
+    image: postgis/postgis:15-3.5-alpine
+    environment:
+      POSTGRES_DB: stopra_test_ci
+      POSTGRES_USER: stopra
+      POSTGRES_PASSWORD: stopra_ci_password
+    ports:
+      - "127.0.0.1:25432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "stopra", "-d", "stopra_test_ci"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:26379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v26.11.0-debian
+    command: osrm-routed --algorithm mld /data/hcmc.osrm
+    ports:
+      - "127.0.0.1:25000:5000"
+    volumes:
+      - ../../../data/testing/ci-osrm:/data:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/5000 && printf \"GET /nearest/v1/driving/106.6980,10.7725 HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"\\\"code\\\":\\\"Ok\\\"\" <&3'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    image: stopra-ci/backend:${RELEASE_SHA:-local}
+    environment:
+      APP_ENV: ci
+      DATABASE_URL: postgresql+asyncpg://stopra:stopra_ci_password@postgres:5432/stopra_test_ci
+      REDIS_URL: redis://redis:6379/0
+      OSRM_BASE_URL: http://osrm:5000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/live', timeout=3)"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  frontend:
+    image: stopra-ci/frontend:${RELEASE_SHA:-local}
+    ports:
+      - "127.0.0.1:28080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

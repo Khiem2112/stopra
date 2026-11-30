@@ -38,6 +38,7 @@ class Settings(BaseSettings):
 
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
+    trusted_proxy_ips: str = "127.0.0.1,::1,172.30.14.2"
 
     admin_username: str = ""
     admin_password: str = ""
